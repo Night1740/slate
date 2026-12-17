@@ -6,7 +6,7 @@ All your tabs stay open and behave like normal Notepad tabs. Star the ones that 
 
 ## Download (Windows desktop app)
 
-Grab `Slate.exe` from the [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) — no Python needed, just double-click it. This is the preserved pre-Phase-1 baseline build.
+Grab `Slate.exe` from the [latest release (v0.2.0)](https://github.com/Night1740/slate/releases/tag/v0.2.0) — no Python needed, just double-click it. It opens maximized, full-screen. (The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
 
 ## Run from source
 
@@ -48,6 +48,7 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 - **Finished live stats** — the status bar now shows lines and reading time (~200 wpm) alongside words/chars, plus selection-only stats whenever text is selected.
 - **Live typing speed** — the status bar also shows your current typing speed in wpm (momentary, updated on every keystroke) plus your session average, Monkeytype-style. Paste doesn't count. Toggle it in View → Show Typing Speed.
 - **Crash-proof sessions, finished** — session restore now also remembers your scroll position, and state is saved every 5 seconds.
+- **Opens maximized** — Slate launches full-screen (maximized window) instead of a small floating window; un-maximize anytime with the usual window button.
 
 ### VS Code-inspired UI and motion
 

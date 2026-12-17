@@ -31,6 +31,7 @@ class SlateApp:
         self.root.title("Slate")
         self.root.geometry("1280x800")
         self.root.minsize(760, 420)
+        self.root.after_idle(self._maximize_on_open)
 
         self.tabs = []
         self.active_tab = None
@@ -57,6 +58,12 @@ class SlateApp:
         self._schedule_save()
 
     # ------------------------------------------------------------------ UI
+    def _maximize_on_open(self):
+        try:
+            self.root.state("zoomed")
+        except tk.TclError:
+            pass
+
     def _build_ui(self):
         self._build_menu()
 
