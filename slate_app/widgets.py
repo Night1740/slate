@@ -344,6 +344,7 @@ class PopupMenu:
 
     def __init__(self, master, x, y, items, colors, parent_menu=None,
                  animate=True, on_close=None, anchor=None):
+        self.anchor = anchor
         self.colors = colors or {}
         self.parent_menu = parent_menu
         self.on_close = on_close
@@ -556,6 +557,9 @@ class PopupMenu:
         if self._inside(event.widget, self.top):
             return None
         if self.child is not None and self._inside(event.widget, self.child.top):
+            return None
+        # Don't close if clicking the anchor button
+        if self.anchor is not None and self._inside(event.widget, self.anchor):
             return None
         self.close_all("outside")
         return None

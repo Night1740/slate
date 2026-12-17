@@ -149,16 +149,16 @@ EXTENSION_MAP = {
 }
 
 FILE_ICONS = {
-    "python": "󰌠",
-    "javascript": "󰌞",
-    "typescript": "󰛦",
-    "html": "󰌝",
-    "css": "󰌜",
-    "json": "󰘦",
-    "markdown": "󰍔",
-    "sql": "󰆼",
-    "shell": "󰆍",
-    "text": "󰈙",
+    "python": "",
+    "javascript": "",
+    "typescript": "",
+    "html": "",
+    "css": "",
+    "json": "",
+    "markdown": "",
+    "sql": "",
+    "shell": "",
+    "text": "",
 }
 
 

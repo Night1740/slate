@@ -445,8 +445,8 @@ class SlateApp:
         r.bind("<Control-Alt-z>", lambda e: self.show_time_machine())
         r.bind("<Control-Shift-p>", lambda e: self.show_command_palette())
         r.bind("<Control-Shift-P>", lambda e: self.show_command_palette())
-        r.bind("<Control-Shift-e>", lambda e: self.toggle_explorer())
-        r.bind("<Control-Shift-E>", lambda e: self.toggle_explorer())
+        r.bind("<Control-Shift-e>", lambda e: (self.toggle_explorer(), "break")[1])
+        r.bind("<Control-Shift-E>", lambda e: (self.toggle_explorer(), "break")[1])
 
     # --------------------------------------------------------------- tabs
     def refresh_tabbar(self, animate_id=None):
@@ -455,8 +455,7 @@ class SlateApp:
                 child.destroy()
         for tab in self.tabs:
             frame = tk.Frame(self.tabbar, bg=self.colors["panel_bg"])
-            icon = getattr(tab, "file_icon", "")
-            text = ("● " if tab.dirty else "") + (f"{icon} " if icon else "") + tab.label
+            text = ("● " if tab.dirty else "") + tab.label
             if self.sidebar.is_bookmarked(tab):
                 text += " ★"
             btn = self.make_button(

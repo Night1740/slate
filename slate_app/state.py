@@ -41,6 +41,7 @@ def default_state():
         "word_wrap": True,
         "show_statusbar": True,
         "show_sidebar": True,
+        "show_explorer": False,
         "bookmark_mode": "list",
         "sidebar_view": "bookmarks",
         "search_scope": "open",

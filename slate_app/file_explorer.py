@@ -50,6 +50,7 @@ class FileExplorer:
 
         self._configure_styles()
         self._render_empty()
+        self.frame.pack(fill="both", expand=True)
 
     def _configure_styles(self):
         c = self.app.colors
@@ -117,7 +118,7 @@ class FileExplorer:
             tk.Frame(frame, width=18, bg=c["sidebar_bg"]).pack(side="left")
 
         # Icon
-        icon = get_file_icon(self._detect_language(path)) if not is_dir else "󰉋"
+        icon = get_file_icon(self._detect_language(path)) if not is_dir else ""
         tk.Label(
             frame, text=icon, bg=c["sidebar_bg"], fg=c["fg"],
             font=("Segoe UI", 10),
