@@ -52,10 +52,22 @@ def cancel_all_widget_animations():
         holder["after"] = None
 
 
+def cancel_bg_animation(widget):
+    """Cancel any in-flight background animation for a widget."""
+    for holder in list(_ALL_BG_ANIMS):
+        if holder["widget"] is widget and holder["after"] is not None:
+            try:
+                widget.after_cancel(holder["after"])
+            except tk.TclError:
+                pass
+            holder["after"] = None
+
+
 def animate_bg(widget, from_color, to_color, ms=220, steps=12):
     """Softly transition a tk widget's background color."""
     if steps <= 0:
         return
+    cancel_bg_animation(widget)
 
     holder = {"widget": widget, "after": None}
     _ALL_BG_ANIMS.append(holder)
@@ -326,6 +338,13 @@ class RoundedButton(tk.Canvas):
         self._animate_to(self.press_color, ms=60)
 
     def _on_release(self, event=None):
+        # Ignore releases outside the button (press started here, dragged
+        # away): native buttons cancel in that case.
+        if event is not None and not (
+            0 <= event.x <= self.btn_width and 0 <= event.y <= self.btn_height
+        ):
+            self._animate_to(self.base_color, ms=110)
+            return
         self._animate_to(self.hover_color, ms=110)
         if self.command:
             self.command()

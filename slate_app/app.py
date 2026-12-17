@@ -103,7 +103,9 @@ class SlateApp:
             self.paned, bg=self.colors["border"], width=6,
             cursor="sb_h_double_arrow",
         )
+        self.explorer_divider.bind("<ButtonPress-1>", self._divider_press)
         self.explorer_divider.bind("<B1-Motion>", self._on_explorer_divider_drag)
+        self.explorer_divider.bind("<ButtonRelease-1>", self._divider_release)
 
         # ---- MIDDLE: Editor ----
         left = ttk.Frame(self.paned)
@@ -136,26 +138,26 @@ class SlateApp:
             self.paned, bg=self.colors["border"], width=6,
             cursor="sb_h_double_arrow",
         )
+        self.sidebar_divider.bind("<ButtonPress-1>", self._divider_press)
         self.sidebar_divider.bind("<B1-Motion>", self._on_divider_drag)
+        self.sidebar_divider.bind("<ButtonRelease-1>", self._divider_release)
 
-        # Grid layout
-        col = 0
+        # Fixed columns: 0 explorer | 1 divider | 2 editor | 3 divider | 4 sidebar.
+        # (Assigning columns dynamically at build time broke toggling later:
+        # widgets landed in overlapping cells.)
+        left.grid(row=0, column=2, sticky="nsew")
         if self.explorer_visible:
-            self.explorer_host.grid(row=0, column=col, sticky="nsew")
-            col += 1
-            self.explorer_divider.grid(row=0, column=col, sticky="ns")
-            col += 1
-
-        left.grid(row=0, column=col, sticky="nsew")
-        col += 1
-
-        if self.sidebar_visible:
-            self.sidebar_divider.grid(row=0, column=col, sticky="ns")
-            col += 1
             self.paned.columnconfigure(
-                col, minsize=int(self.state.get("sidebar_width", 300))
+                0, minsize=int(self.state.get("explorer_width", 280))
             )
-            self.sidebar_host.grid(row=0, column=col, sticky="nsew")
+            self.explorer_host.grid(row=0, column=0, sticky="nsew")
+            self.explorer_divider.grid(row=0, column=1, sticky="ns")
+        if self.sidebar_visible:
+            self.paned.columnconfigure(
+                4, minsize=int(self.state.get("sidebar_width", 300))
+            )
+            self.sidebar_divider.grid(row=0, column=3, sticky="ns")
+            self.sidebar_host.grid(row=0, column=4, sticky="nsew")
 
         self.refresh_tabbar()
         self.update_statusbar()
@@ -932,6 +934,20 @@ class SlateApp:
             self.statusbar.pack_forget()
         self.request_state_save()
 
+    def _divider_press(self, event):
+        try:
+            event.widget.grab_set()
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _divider_release(self, event):
+        try:
+            event.widget.grab_release()
+        except tk.TclError:
+            pass
+        return "break"
+
     def _on_explorer_divider_drag(self, event):
         if not self.explorer_visible:
             return "break"
@@ -947,9 +963,7 @@ class SlateApp:
             return "break"
         right = self.root.winfo_rootx() + self.root.winfo_width()
         desired = max(200, min(640, right - event.x_root))
-        # Find sidebar column index
-        sidebar_col = 4 if self.explorer_visible else 2
-        self.paned.columnconfigure(sidebar_col, minsize=desired)
+        self.paned.columnconfigure(4, minsize=desired)
         self.state["sidebar_width"] = desired
         self.request_state_save()
         return "break"
@@ -980,16 +994,14 @@ class SlateApp:
         if self.sidebar_visible:
             self.sidebar_divider.grid_remove()
             self.sidebar_host.grid_remove()
-            sidebar_col = 4 if self.explorer_visible else 2
-            self.paned.columnconfigure(sidebar_col, minsize=0)
+            self.paned.columnconfigure(4, minsize=0)
             self.sidebar_visible = False
         else:
-            sidebar_col = 4 if self.explorer_visible else 2
             self.paned.columnconfigure(
-                sidebar_col, minsize=int(self.state.get("sidebar_width", 300))
+                4, minsize=int(self.state.get("sidebar_width", 300))
             )
-            self.sidebar_divider.grid(row=0, column=3 if self.explorer_visible else 1, sticky="ns")
-            self.sidebar_host.grid(row=0, column=sidebar_col, sticky="nsew")
+            self.sidebar_divider.grid(row=0, column=3, sticky="ns")
+            self.sidebar_host.grid(row=0, column=4, sticky="nsew")
             self.sidebar_visible = True
         self.state["show_sidebar"] = self.sidebar_visible
         self.sidebar_var.set(self.sidebar_visible)

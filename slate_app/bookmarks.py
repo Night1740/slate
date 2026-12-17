@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import colorchooser, messagebox, simpledialog, ttk
 
 from .state import new_id, now_iso
-from .widgets import PopupMenu, ScrollFrame, animate_bg, ease_out, mix
+from .widgets import PopupMenu, ScrollFrame, animate_bg, cancel_bg_animation, ease_out, mix
 
 
 def first_line(content, limit=120):
@@ -340,12 +340,29 @@ class BookmarkSidebar:
         )
         dot.pack(side="left", padx=(6, 4), fill="y")
 
+        # Pack action buttons before the expanding text frame so their
+        # requested widths are reserved first and never squeezed out.
+        action_btns = []
+        for glyph, cmd in (
+            ("↑", lambda b=bm: self.move_order(b, -1)),
+            ("↓", lambda b=bm: self.move_order(b, 1)),
+            ("×", lambda b=bm: self.remove(b)),
+        ):
+            btn = self.app.make_button(
+                row, glyph, kind="icon", parent_bg=base,
+                width=22, height=20, radius=6, font_size=10, command=cmd,
+            )
+            btn.pack(side="right", padx=1, pady=(4, 0))
+            action_btns.append(btn)
+
         right = tk.Frame(row, bg=base)
         right.pack(side="left", fill="both", expand=True, pady=(3, 4))
 
         title_text = bm.get("label") or "Untitled"
         if bm.get("line", 1) > 1:
             title_text += f"  ↳ {bm['line']}"
+        if len(title_text) > 30:
+            title_text = title_text[:29] + "…"
         title = tk.Label(
             right, text=title_text, bg=base, fg=c["fg"],
             font=("Segoe UI", 9, "bold" if is_active else "normal"), anchor="w",
@@ -359,22 +376,9 @@ class BookmarkSidebar:
         preview_text = bm.get("preview") or first_line(bm.get("content_snapshot") or "")
         preview = tk.Label(
             right, text=preview_text, bg=base, fg=c["muted"],
-            font=("Segoe UI", 8), anchor="w", wraplength=225, justify="left",
+            font=("Segoe UI", 8), anchor="w", wraplength=200, justify="left",
         )
         preview.pack(fill="x")
-
-        action_btns = []
-        for glyph, cmd in (
-            ("↑", lambda b=bm: self.move_order(b, -1)),
-            ("↓", lambda b=bm: self.move_order(b, 1)),
-            ("×", lambda b=bm: self.remove(b)),
-        ):
-            btn = self.app.make_button(
-                row, glyph, kind="icon", parent_bg=base,
-                width=22, height=20, radius=6, font_size=10, command=cmd,
-            )
-            btn.pack(side="right", padx=1, pady=(4, 0))
-            action_btns.append(btn)
 
         widgets = [row, dot, right, title, meta, preview]
         self._row_registry[bm.get("id")] = {
@@ -409,6 +413,7 @@ class BookmarkSidebar:
             target = c.get("sidebar_active", c["sidebar_bg"]) if is_active else c["sidebar_bg"]
             entry["base"] = target
             for w in entry["widgets"]:
+                cancel_bg_animation(w)
                 try:
                     w.configure(bg=target)
                 except tk.TclError:
@@ -766,9 +771,9 @@ class BookmarkSidebar:
     def _meta_text(self, bm):
         line = bm.get("line", 1)
         path = bm.get("path")
-        src = path if path else "scratch"
-        if len(src) > 34:
-            src = "…" + src[-33:]
+        src = path.replace("\\", "/").rsplit("/", 1)[-1] if path else "scratch"
+        if len(src) > 24:
+            src = src[:23] + "…"
         return f"line {line} · {src}"
 
     def _show_reel_filter_menu(self):
