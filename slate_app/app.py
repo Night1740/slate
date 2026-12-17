@@ -46,6 +46,9 @@ class SlateApp:
             value=bool(self.state.get("typewriter_mode", False))
         )
         self.live_tail_var = tk.BooleanVar(value=False)
+        self.typing_speed_var = tk.BooleanVar(
+            value=bool(self.state.get("show_typing_speed", True))
+        )
 
         self._build_ui()
         self._restore_session()
@@ -218,6 +221,11 @@ class SlateApp:
             label="Live Tail (follow this file)",
             variable=self.live_tail_var,
             command=self.toggle_live_tail,
+        )
+        view_m.add_checkbutton(
+            label="Show Typing Speed",
+            variable=self.typing_speed_var,
+            command=self.toggle_typing_speed,
         )
         view_m.add_separator()
         view_m.add_checkbutton(
@@ -798,6 +806,11 @@ class SlateApp:
         self.request_state_save()
         self.update_statusbar()
 
+    def toggle_typing_speed(self):
+        self.state["show_typing_speed"] = bool(self.typing_speed_var.get())
+        self.request_state_save()
+        self.update_statusbar()
+
     def toggle_live_tail(self):
         tab = self.active_tab
         if tab is None:
@@ -855,9 +868,10 @@ class SlateApp:
         if tab is None:
             self.status_left.configure(text="Ln 1, Col 1")
             self.status_mid.configure(text="UTF-8")
-            self.status_right.configure(
-                text="Words 0 · Chars 0 · Lines 0 · ~0 min read"
-            )
+            none_text = "Words 0 · Chars 0 · Lines 0 · ~0 min read"
+            if self.state.get("show_typing_speed", True):
+                none_text += " · 0 wpm"
+            self.status_right.configure(text=none_text)
             return
         line, col = tab.cursor()
         content = tab.content()
@@ -885,6 +899,8 @@ class SlateApp:
                     f"Sel {len(selected.split())} words · {len(selected)} chars | "
                     + text
                 )
+        if self.state.get("show_typing_speed", True):
+            text += f" · {tab.typing_wpm()} wpm"
         self.status_right.configure(text=text)
 
     def _after_content_change(self, tab):

@@ -2,7 +2,9 @@
 
 import codecs
 import re
+import time
 import tkinter as tk
+from collections import deque
 from datetime import datetime, timedelta
 from tkinter import ttk
 from pathlib import Path
@@ -14,6 +16,8 @@ HISTORY_MAX = 200
 HISTORY_WINDOW = timedelta(hours=1)
 HISTORY_DEBOUNCE_MS = 1200
 TAIL_POLL_MS = 800
+TYPING_WINDOW_SECONDS = 3.0
+TYPING_REFRESH_MS = 200
 
 
 class EditorTab:
@@ -44,6 +48,8 @@ class EditorTab:
         self._tail_decoder = None
         self._restoring = False
         self._history_after = None
+        self._typing_events = deque()
+        self._wpm_after = None
         _before = content.split("\n")[:max(0, line - 1)]
         _start_offset = sum(len(part) + 1 for part in _before) + max(0, column)
         self.history = [{
@@ -138,6 +144,7 @@ class EditorTab:
     # --------------------------------------------------------------- events
     def _bind_events(self):
         self.text.bind("<<Modified>>", self._on_modified)
+        self.text.bind("<KeyPress>", self._on_key_press)
         self.text.bind("<KeyRelease>", self._on_cursor_change)
         self.text.bind("<ButtonRelease-1>", self._on_cursor_change)
         self.text.bind("<FocusIn>", self._on_focus_in)
@@ -250,6 +257,54 @@ class EditorTab:
 
     def clear_find_tags(self):
         self.text.tag_remove("find_match", "1.0", "end")
+
+    # --------------------------------------------------------------- typing speed
+    def _on_key_press(self, event=None):
+        if event is None:
+            return None
+        char = event.char or ""
+        if len(char) == 1 and char.isprintable():
+            delta = 1
+        elif event.keysym in ("BackSpace", "Delete"):
+            delta = -1
+        else:
+            return None
+        now = time.monotonic()
+        self._typing_events.append((now, delta))
+        self._prune_typing(now)
+        self._schedule_wpm_refresh()
+        if self.app.active_tab is self:
+            self.app.update_statusbar()
+        return None
+
+    def _prune_typing(self, now=None):
+        now = time.monotonic() if now is None else now
+        cutoff = now - TYPING_WINDOW_SECONDS
+        while self._typing_events and self._typing_events[0][0] <= cutoff:
+            self._typing_events.popleft()
+        return max(0, sum(delta for _, delta in self._typing_events))
+
+    def typing_wpm(self):
+        chars = self._prune_typing()
+        return int(round(chars * 60.0 / (5.0 * TYPING_WINDOW_SECONDS)))
+
+    def _schedule_wpm_refresh(self):
+        if self._wpm_after is not None:
+            try:
+                self.frame.after_cancel(self._wpm_after)
+            except tk.TclError:
+                pass
+        self._wpm_after = self.frame.after(TYPING_REFRESH_MS, self._wpm_tick)
+
+    def _wpm_tick(self):
+        self._wpm_after = None
+        if not self.frame.winfo_exists():
+            return
+        self._prune_typing()
+        if self.app.active_tab is self:
+            self.app.update_statusbar()
+        if self._typing_events:
+            self._schedule_wpm_refresh()
 
     # --------------------------------------------------------------- history
     def _cursor_offset(self):
@@ -581,7 +636,7 @@ class EditorTab:
     # --------------------------------------------------------------- teardown
     def destroy(self):
         self.caret.hide()
-        for attr in ("_scroll_after", "_history_after", "_tail_after"):
+        for attr in ("_scroll_after", "_history_after", "_tail_after", "_wpm_after"):
             after_id = getattr(self, attr, None)
             if after_id is not None:
                 try:

@@ -53,6 +53,7 @@ def default_state():
         "editor_smooth_scrolling": True,
         "list_smooth_scrolling": True,
         "typewriter_mode": False,
+        "show_typing_speed": True,
         "ui_motion": True,
         "animation_speed": 1.0,
         "groups": [dict(g) for g in DEFAULT_GROUPS],
