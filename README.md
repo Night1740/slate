@@ -46,7 +46,7 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 - **Typewriter Focus Mode** (`Ctrl+Shift+T`, or View menu) — the current line stays centered while you type and everything else dims.
 - **Live Tail** (View menu) — follow a saved log file as it grows: new lines append live and stick to the bottom; it pauses while you have unsaved edits.
 - **Finished live stats** — the status bar now shows lines and reading time (~200 wpm) alongside words/chars, plus selection-only stats whenever text is selected.
-- **Live typing speed** — the status bar also shows your current typing speed in wpm, updated on every keystroke from the last 3 seconds of typing (paste doesn't count). Toggle it in View → Show Typing Speed.
+- **Live typing speed** — the status bar also shows your current typing speed in wpm (momentary, updated on every keystroke) plus your session average, Monkeytype-style. Paste doesn't count. Toggle it in View → Show Typing Speed.
 - **Crash-proof sessions, finished** — session restore now also remembers your scroll position, and state is saved every 5 seconds.
 
 ### VS Code-inspired UI and motion

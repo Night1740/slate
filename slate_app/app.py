@@ -901,6 +901,9 @@ class SlateApp:
                 )
         if self.state.get("show_typing_speed", True):
             text += f" · {tab.typing_wpm()} wpm"
+            avg = tab.session_typing_wpm()
+            if avg:
+                text += f" (avg {avg})"
         self.status_right.configure(text=text)
 
     def _after_content_change(self, tab):

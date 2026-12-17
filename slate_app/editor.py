@@ -50,6 +50,10 @@ class EditorTab:
         self._history_after = None
         self._typing_events = deque()
         self._wpm_after = None
+        self._session_net = 0
+        self._session_keys = 0
+        self._session_active = 0.0
+        self._last_type_time = None
         _before = content.split("\n")[:max(0, line - 1)]
         _start_offset = sum(len(part) + 1 for part in _before) + max(0, column)
         self.history = [{
@@ -271,6 +275,12 @@ class EditorTab:
             return None
         now = time.monotonic()
         self._typing_events.append((now, delta))
+        if self._last_type_time is not None:
+            gap = min(max(now - self._last_type_time, 0.0), TYPING_WINDOW_SECONDS)
+            self._session_active += gap
+        self._last_type_time = now
+        self._session_keys += 1
+        self._session_net = max(0, self._session_net + delta)
         self._prune_typing(now)
         self._schedule_wpm_refresh()
         if self.app.active_tab is self:
@@ -286,7 +296,25 @@ class EditorTab:
 
     def typing_wpm(self):
         chars = self._prune_typing()
-        return int(round(chars * 60.0 / (5.0 * TYPING_WINDOW_SECONDS)))
+        if chars <= 0:
+            return 0
+        count = len(self._typing_events)
+        if count < 2:
+            effective = 1.0
+        else:
+            span = time.monotonic() - self._typing_events[0][0]
+            effective = span * count / (count - 1) if span > 0 else 0.5
+            effective = max(0.5, min(TYPING_WINDOW_SECONDS, effective))
+        return int(round(chars * 60.0 / (5.0 * effective)))
+
+    def session_typing_wpm(self):
+        if self._session_net <= 0:
+            return 0
+        effective = self._session_active
+        if self._session_keys > 1 and effective > 0:
+            effective *= self._session_keys / (self._session_keys - 1)
+        effective = max(1.0, effective)
+        return int(round(self._session_net * 60.0 / (5.0 * effective)))
 
     def _schedule_wpm_refresh(self):
         if self._wpm_after is not None:
