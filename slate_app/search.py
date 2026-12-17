@@ -102,7 +102,7 @@ class SearchPanel:
         )
         self.search_btn.pack(side="left", padx=(0, 4))
         self.cancel_btn = self.app.make_button(
-            entry_row, "×", command=self.cancel, kind="icon",
+            entry_row, "×", command=self.clear_search, kind="icon",
             parent_bg=c["sidebar_bg"], width=26, height=26,
         )
         self.cancel_btn.pack(side="left")
@@ -361,6 +361,24 @@ class SearchPanel:
             self.poll_after = self.frame.after(80, self._poll)
         else:
             self.poll_after = None
+
+    def clear_search(self):
+        """× button: stop any running search and clear query + results."""
+        self.cancel()
+        self.query_var.set("")
+        self.results = []
+        self.total = 0
+        for child in list(self.results_inner.winfo_children()):
+            child.destroy()
+        self.count_var.set("")
+        try:
+            self.results_scroll._on_inner_configure()
+        except Exception:
+            pass
+        try:
+            self.entry.focus_set()
+        except tk.TclError:
+            pass
 
     def cancel(self):
         self.cancel_flag.set()
