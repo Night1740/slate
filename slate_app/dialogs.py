@@ -5,6 +5,47 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
+from .widgets import RoundedButton
+
+
+def _refresh_dialog_colors(top, app):
+    """Recolor tk widgets inside an open dialog after a theme switch.
+
+    ttk widgets follow the global styles automatically; tk widgets with
+    explicit bg/fg captured at creation time need this walk.
+    """
+    c = app.colors
+    top.configure(bg=c["app_bg"])
+
+    def walk(widget):
+        for child in widget.winfo_children():
+            if isinstance(child, RoundedButton):
+                child.set_colors(c, parent_bg=c["app_bg"])
+            elif isinstance(child, tk.Scale):
+                child.configure(
+                    bg=c["app_bg"], fg=c["fg"],
+                    troughcolor=c["button_bg"], highlightbackground=c["app_bg"],
+                )
+            elif isinstance(child, tk.Listbox):
+                child.configure(
+                    bg=c["field_bg"], fg=c["fg"],
+                    selectbackground=c["select_bg"],
+                    selectforeground=c["select_fg"],
+                )
+            elif isinstance(child, tk.Text):
+                child.configure(
+                    bg=c["text_bg"], fg=c["text_fg"],
+                    insertbackground=c["cursor"],
+                    selectbackground=c["select_bg"],
+                    selectforeground=c["select_fg"],
+                )
+            elif isinstance(child, tk.Label):
+                fg = c["accent"] if "bold" in str(child.cget("font")).lower() else c["fg"]
+                child.configure(bg=c["app_bg"], fg=fg)
+            walk(child)
+
+    walk(top)
+
 
 class FindReplaceDialog:
     def __init__(self, app):
@@ -72,6 +113,9 @@ class FindReplaceDialog:
 
         self.top.bind("<Return>", lambda e: self.find_next())
         self.top.bind("<Escape>", lambda e: self.close())
+
+    def refresh_theme(self):
+        _refresh_dialog_colors(self.top, self.app)
 
     # ---------- helpers ----------
     def _tab(self):
@@ -267,6 +311,9 @@ class FontDialog:
 
         self.top.bind("<Escape>", lambda e: self.top.destroy())
 
+    def refresh_theme(self):
+        _refresh_dialog_colors(self.top, self.app)
+
     def apply(self):
         selection = self.listbox.curselection()
         family = self.listbox.get(selection[0]) if selection else self.app.state["font"]["family"]
@@ -361,6 +408,9 @@ class SettingsDialog:
                         height=28, parent_bg=c["app_bg"]).grid(row=0, column=1)
 
         self.top.bind("<Escape>", lambda e: self.top.destroy())
+
+    def refresh_theme(self):
+        _refresh_dialog_colors(self.top, self.app)
 
     def _check(self, parent, row, text, variable):
         tk.Label(parent, text=text, bg=self.app.colors["app_bg"],

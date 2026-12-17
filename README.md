@@ -6,7 +6,7 @@ All your tabs stay open and behave like normal Notepad tabs. Star the ones that 
 
 ## Download (Windows desktop app)
 
-Grab `Slate.exe` from the [latest release (v0.2.1)](https://github.com/Night1740/slate/releases/tag/v0.2.1) — no Python needed, just double-click it. It opens maximized, full-screen. (The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
+Grab `Slate.exe` from the [latest release (v0.3.0)](https://github.com/Night1740/slate/releases/tag/v0.3.0) — no Python needed, just double-click it. It opens maximized, full-screen. (The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
 
 ## Run from source
 
@@ -50,14 +50,15 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 - **Crash-proof sessions, finished** — session restore now also remembers your scroll position, and state is saved every 5 seconds.
 - **Opens maximized** — Slate launches full-screen (maximized window) instead of a small floating window; un-maximize anytime with the usual window button.
 
-### VS Code-inspired UI and motion
+### Windows 11 Fluent-inspired UI and motion
 
-- One combined tab/nav bar (tabs on the left, quick actions on the right), no separate toolbar
-- Dark+/Light+-style palettes, rounded buttons, line-number gutter, active-line highlight, blue status bar
+- Windows 11 Notepad-style layout: tab strip on top, then a slim command bar (File/Edit/Format/View/Bookmarks/Help dropdowns on the left, quick actions on the right) — no classic OS menu bar
+- Fluent light/dark palettes with consistent theme switching (every surface, dialog, and scrollbar recolors), rounded buttons with subtle borders, line-number gutter blending into the page, active-line highlight, and a neutral status bar
+- Slim overlay-style scrollbars: transparent track, pill thumb that widens on hover — in the editor and in sidebar lists
 - Smooth caret with animated movement and configurable blinking style
 - Animated editor scrolling and animated bookmark-list scrolling
 - Soft fade-in motion for new tabs, bookmark rows, and reel cards
-- **View → Settings…** (or the ⚙ button on the single tab/nav bar) exposes:
+- **View → Settings…** (or the ⚙ button in the command bar) exposes:
   - `Editor: Cursor Smooth Caret Animation`
   - `Editor: Cursor Blinking` — `smooth`, `blink`, `phase`, `expand`, `solid`
   - `Editor: Smooth Scrolling`

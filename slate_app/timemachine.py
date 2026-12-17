@@ -4,6 +4,8 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
 
+from .widgets import RoundedButton
+
 
 def _ago(when, now):
     seconds = max(0, int((now - when).total_seconds()))
@@ -102,6 +104,24 @@ class TimeMachineDialog:
             self.top.grab_set()
         except tk.TclError:
             pass
+
+    def refresh_theme(self):
+        c = self.app.colors
+        self.top.configure(bg=c["app_bg"])
+        self.preview.configure(
+            bg=c["text_bg"], fg=c["text_fg"],
+            insertbackground=c["cursor"],
+            selectbackground=c["select_bg"],
+            selectforeground=c["select_fg"],
+        )
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, RoundedButton):
+                    child.set_colors(c, parent_bg=c["app_bg"])
+                walk(child)
+
+        walk(self.top)
 
     def _index(self):
         return max(0, min(len(self.snapshots) - 1, int(round(self.scale_var.get()))))

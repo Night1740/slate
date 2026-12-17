@@ -97,7 +97,8 @@ class BookmarkSidebar:
             if isinstance(widget, tk.Label):
                 widget.configure(bg=c["sidebar_bg"], fg=c["fg"])
         for btn in (self.list_btn, self.reel_btn, self.group_btn, self.star_btn):
-            btn.set_colors(c)
+            btn.configure(bg=c["sidebar_bg"])
+            btn.set_colors(c, parent_bg=c["sidebar_bg"])
         self.scroll.set_colors(c)
         self._configure_styles()
         self._sync_mode_buttons()

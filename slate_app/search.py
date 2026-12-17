@@ -124,8 +124,12 @@ class SearchPanel:
         self._sync_scope()
 
     def refresh_theme(self):
+        query = self.query_var.get()
+        case = self.case_var.get()
         self.cancel()
         self._build()
+        self.query_var.set(query)
+        self.case_var.set(case)
         self._render_results()
 
     def focus(self):

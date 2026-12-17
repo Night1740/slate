@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .caret import SmoothCaret
 from .state import new_id
+from .widgets import SlimScrollbar
 
 HISTORY_MAX = 200
 HISTORY_WINDOW = timedelta(hours=1)
@@ -50,6 +51,7 @@ class EditorTab:
         self._history_after = None
         self._typing_events = deque()
         self._wpm_after = None
+        self._gutter_pending = False
         self._session_net = 0
         self._session_keys = 0
         self._session_active = 0.0
@@ -98,16 +100,18 @@ class EditorTab:
             selectforeground=c["select_fg"],
             relief="flat",
             borderwidth=0,
-            padx=12,
-            pady=8,
+            padx=16,
+            pady=10,
             spacing3=2,
             tabs="4c",
         )
-        self.vscroll = ttk.Scrollbar(
-            self.frame, orient="vertical", command=self.text.yview
+        self.vscroll = SlimScrollbar(
+            self.frame, orient="vertical", command=self.text.yview_moveto,
+            colors=c, bg=c["text_bg"],
         )
-        self.hscroll = ttk.Scrollbar(
-            self.frame, orient="horizontal", command=self.text.xview
+        self.hscroll = SlimScrollbar(
+            self.frame, orient="horizontal", command=self.text.xview_moveto,
+            colors=c, bg=c["text_bg"],
         )
         self.text.configure(yscrollcommand=self._on_yview, xscrollcommand=self.hscroll.set)
 
@@ -160,10 +164,22 @@ class EditorTab:
 
     def _on_yview(self, first, last):
         self.vscroll.set(first, last)
-        try:
-            self.gutter.yview_moveto(float(first))
-        except tk.TclError:
-            pass
+        self._schedule_gutter_redraw()
+
+    def _schedule_gutter_redraw(self):
+        # dlineinfo is viewport-relative and only available for visible
+        # lines, so gutter numbers must be redrawn after scrolling/layout
+        # settles rather than synced as a scrolled canvas.
+        if self._gutter_pending:
+            return
+        self._gutter_pending = True
+
+        def _do():
+            self._gutter_pending = False
+            if self.frame.winfo_exists():
+                self.redraw_gutter()
+
+        self.frame.after_idle(_do)
 
     def _on_focus_in(self, event=None):
         self.caret.activate()
@@ -573,6 +589,8 @@ class EditorTab:
         )
         self.text.tag_configure("dimmed", foreground=colors["muted"])
         self.gutter.configure(bg=colors["gutter_bg"])
+        self.vscroll.set_colors(colors, bg=colors["text_bg"])
+        self.hscroll.set_colors(colors, bg=colors["text_bg"])
         self.caret.set_colors(colors)
         self.redraw_gutter()
 
@@ -627,6 +645,10 @@ class EditorTab:
             last_line = int(self.text.index("end-1c").split(".")[0])
         except tk.TclError:
             return
+        try:
+            current_line = int(self.text.index("insert").split(".")[0])
+        except (tk.TclError, ValueError):
+            current_line = -1
         max_y = 20
         for line in range(1, last_line + 1):
             info = self.text.dlineinfo(f"{line}.0")
@@ -639,12 +661,20 @@ class EditorTab:
                 y + h / 2,
                 text=str(line),
                 anchor="e",
-                fill=c["gutter_fg"],
+                fill=c["fg"] if line == current_line else c["gutter_fg"],
                 font=self.gutter_font,
             )
+        self.gutter.create_line(
+            self.gutter_width - 1, 0, self.gutter_width - 1, max_y + 20,
+            fill=c["border"], width=1,
+        )
         self.gutter.configure(
             scrollregion=(0, 0, self.gutter_width, max_y + 20)
         )
+        try:
+            self.gutter.yview_moveto(0.0)
+        except tk.TclError:
+            pass
 
     def snapshot(self):
         line, col = self.cursor()
@@ -682,6 +712,7 @@ class EditorTab:
             self.refresh_dirty()
             self.caret.target_changed()
             self.redraw_gutter()
+            self._schedule_gutter_redraw()
             if not self._restoring:
                 self._schedule_history_capture()
                 self.app.request_state_save()
@@ -703,5 +734,6 @@ class EditorTab:
         self.text.tag_raise("find_match")
         self.caret.target_changed()
         self.center_current_line()
+        self._schedule_gutter_redraw()
         self.app.update_statusbar()
         self.app.update_bookmark_cursor(self)

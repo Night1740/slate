@@ -105,14 +105,16 @@ class RoundedButton(tk.Canvas):
         self.selected = selected
         self.text_value = text
         self.font = ("Segoe UI", font_size)
-        self.radius = radius
+        self.radius = min(int(radius), 6)
         self.padx = padx
+        self.parent_bg = parent_bg or (
+            colors.get("app_bg", "#202020") if colors else "#202020"
+        )
 
         palette = self._palette(kind, colors or {})
-        self.base_color = palette["selected"] if selected else palette["bg"]
         self.hover_color = palette["hover"]
         self.press_color = palette["press"]
-        self.fg_color = palette["fg_selected"] if selected else palette["fg"]
+        self.base_color, self.fg_color, self.outline_color = self._state_colors()
         self.current_color = self.base_color
 
         if width is None:
@@ -121,12 +123,11 @@ class RoundedButton(tk.Canvas):
         self.btn_width = int(width)
         self.btn_height = int(height)
 
-        bg = parent_bg or colors.get("app_bg", "#1F1F1F") if colors else "#1F1F1F"
         super().__init__(
             parent,
             width=self.btn_width,
             height=self.btn_height,
-            bg=bg,
+            bg=self.parent_bg,
             highlightthickness=0,
             bd=0,
         )
@@ -150,77 +151,109 @@ class RoundedButton(tk.Canvas):
     # ------------------------------------------------------------ palette
     @staticmethod
     def _palette(kind, c):
+        border = c.get("border", "#3A3A3A")
         if kind == "primary":
             return {
-                "bg": c.get("accent", "#007ACC"),
-                "selected": c.get("accent_hover", "#1A8AD4"),
-                "hover": c.get("accent_hover", "#1A8AD4"),
-                "press": c.get("accent_press", "#0063A6"),
+                "bg": c.get("accent", "#005FB8"),
+                "selected": c.get("accent_hover", "#1A6AC9"),
+                "hover": c.get("accent_hover", "#1A6AC9"),
+                "press": c.get("accent_press", "#004E96"),
                 "fg": c.get("accent_fg", "#FFFFFF"),
                 "fg_selected": c.get("accent_fg", "#FFFFFF"),
+                "outline": c.get("accent_press", "#004E96"),
+                "outline_selected": c.get("accent_press", "#004E96"),
             }
         if kind == "ghost":
             return {
-                "bg": c.get("app_bg", "#1F1F1F"),
-                "selected": c.get("button_bg", "#2A2D2E"),
-                "hover": c.get("button_bg", "#2A2D2E"),
-                "press": c.get("button_active", "#31363B"),
-                "fg": c.get("fg", "#D4D4D4"),
-                "fg_selected": c.get("accent", "#007ACC"),
+                "bg": c.get("app_bg", "#202020"),
+                "selected": c.get("selected_bg", "#2E2E2E"),
+                "hover": c.get("hover_bg", "#2E2E2E"),
+                "press": c.get("press_bg", "#262626"),
+                "fg": c.get("fg", "#F3F3F3"),
+                "fg_selected": c.get("fg", "#F3F3F3"),
+                "outline": "",
+                "outline_selected": border,
             }
         if kind == "icon":
             return {
-                "bg": c.get("button_bg", "#2A2D2E"),
-                "selected": c.get("accent", "#007ACC"),
-                "hover": c.get("button_hover", "#31363B"),
-                "press": c.get("button_press", "#3A4148"),
-                "fg": c.get("fg", "#D4D4D4"),
+                "bg": c.get("app_bg", "#202020"),
+                "selected": c.get("accent", "#005FB8"),
+                "hover": c.get("hover_bg", "#2E2E2E"),
+                "press": c.get("press_bg", "#262626"),
+                "fg": c.get("fg", "#F3F3F3"),
                 "fg_selected": c.get("accent_fg", "#FFFFFF"),
+                "outline": "",
+                "outline_selected": c.get("accent_press", "#004E96"),
             }
         if kind == "tab":
             return {
-                "bg": c.get("tab_inactive", "#181818"),
-                "selected": c.get("tab_active", "#1F1F1F"),
-                "hover": c.get("tab_hover", "#252526"),
-                "press": c.get("tab_active", "#1F1F1F"),
-                "fg": c.get("muted", "#8A8A8A"),
-                "fg_selected": c.get("fg", "#D4D4D4"),
+                "bg": c.get("tab_inactive", "#202020"),
+                "selected": c.get("tab_active", "#2B2B2B"),
+                "hover": c.get("tab_hover", "#2E2E2E"),
+                "press": c.get("tab_active", "#2B2B2B"),
+                "fg": c.get("muted", "#A3A3A3"),
+                "fg_selected": c.get("fg", "#F3F3F3"),
+                "outline": "",
+                "outline_selected": border,
             }
         if kind == "danger":
             return {
-                "bg": c.get("danger", "#F14C4C"),
-                "selected": c.get("danger", "#F14C4C"),
-                "hover": c.get("danger_hover", "#FF6B6B"),
-                "press": c.get("danger", "#F14C4C"),
+                "bg": c.get("danger", "#C42B1C"),
+                "selected": c.get("danger", "#C42B1C"),
+                "hover": c.get("danger_hover", "#D13438"),
+                "press": c.get("danger", "#C42B1C"),
                 "fg": c.get("accent_fg", "#FFFFFF"),
                 "fg_selected": c.get("accent_fg", "#FFFFFF"),
+                "outline": "",
+                "outline_selected": "",
             }
         return {
-            "bg": c.get("button_bg", "#2A2D2E"),
-            "selected": c.get("accent", "#007ACC"),
-            "hover": c.get("button_hover", "#31363B"),
-            "press": c.get("button_press", "#3A4148"),
-            "fg": c.get("fg", "#D4D4D4"),
+            "bg": c.get("button_bg", "#2C2C2C"),
+            "selected": c.get("accent", "#005FB8"),
+            "hover": c.get("button_hover", "#333333"),
+            "press": c.get("button_press", "#2A2A2A"),
+            "fg": c.get("fg", "#F3F3F3"),
             "fg_selected": c.get("accent_fg", "#FFFFFF"),
+            "outline": border,
+            "outline_selected": c.get("accent_press", "#004E96"),
         }
+
+    def _state_colors(self):
+        palette = self._palette(self.kind, self.colors or {})
+        if self.selected:
+            return (
+                palette["selected"],
+                palette["fg_selected"],
+                palette.get("outline_selected", ""),
+            )
+        bg = palette["bg"]
+        # Ghost/icon/tab buttons are transparent at rest: paint them with
+        # the parent's background so only hover/selected states show.
+        if self.kind in ("ghost", "icon", "tab"):
+            bg = self.parent_bg
+        return bg, palette["fg"], palette.get("outline", "")
 
     # ------------------------------------------------------------ drawing
     def _draw_round_rect(self, color):
         w, h, r = self.btn_width, self.btn_height, min(self.radius, self.btn_height // 2)
+        outline = getattr(self, "outline_color", "")
+        width = 1 if outline else 0
         items = [
-            self.create_rectangle(r, 0, w - r, h, fill=color, outline=""),
-            self.create_rectangle(0, r, w, h - r, fill=color, outline=""),
-            self.create_arc(0, 0, 2 * r, 2 * r, start=90, extent=90, fill=color, outline=""),
-            self.create_arc(w - 2 * r, 0, w, 2 * r, start=0, extent=90, fill=color, outline=""),
-            self.create_arc(0, h - 2 * r, 2 * r, h, start=180, extent=90, fill=color, outline=""),
-            self.create_arc(w - 2 * r, h - 2 * r, w, h, start=270, extent=90, fill=color, outline=""),
+            self.create_rectangle(r, 0, w - r, h, fill=color, outline=outline, width=width),
+            self.create_rectangle(0, r, w, h - r, fill=color, outline=outline, width=width),
+            self.create_arc(0, 0, 2 * r, 2 * r, start=90, extent=90, fill=color, outline=outline, width=width),
+            self.create_arc(w - 2 * r, 0, w, 2 * r, start=0, extent=90, fill=color, outline=outline, width=width),
+            self.create_arc(0, h - 2 * r, 2 * r, h, start=180, extent=90, fill=color, outline=outline, width=width),
+            self.create_arc(w - 2 * r, h - 2 * r, w, h, start=270, extent=90, fill=color, outline=outline, width=width),
         ]
         return items
 
     def _fill(self, color):
         self.current_color = color
+        outline = getattr(self, "outline_color", "")
+        width = 1 if outline else 0
         for item in self._shape:
-            self.itemconfigure(item, fill=color)
+            self.itemconfigure(item, fill=color, outline=outline, width=width)
 
     def _animate_to(self, color, ms=130):
         if self._after is not None:
@@ -247,9 +280,7 @@ class RoundedButton(tk.Canvas):
 
     def set_selected(self, selected):
         self.selected = selected
-        palette = self._palette(self.kind, self.colors)
-        self.base_color = palette["selected"] if selected else palette["bg"]
-        fg = palette["fg_selected"] if selected else palette["fg"]
+        self.base_color, fg, self.outline_color = self._state_colors()
         self.itemconfigure(self._text_item, fill=fg)
         self._animate_to(self.base_color)
 
@@ -262,16 +293,18 @@ class RoundedButton(tk.Canvas):
         self._fill(start)
         self._animate_to(self.base_color, ms=ms)
 
-    def set_colors(self, colors, selected=None):
+    def set_colors(self, colors, selected=None, parent_bg=None):
         self.colors = colors
         if selected is not None:
             self.selected = selected
+        if parent_bg is not None:
+            self.parent_bg = parent_bg
+            self.configure(bg=parent_bg)
         palette = self._palette(self.kind, colors)
-        self.base_color = palette["selected"] if self.selected else palette["bg"]
         self.hover_color = palette["hover"]
         self.press_color = palette["press"]
-        palette_fg = palette["fg_selected"] if self.selected else palette["fg"]
-        self.itemconfigure(self._text_item, fill=palette_fg, font=self.font)
+        self.base_color, fg, self.outline_color = self._state_colors()
+        self.itemconfigure(self._text_item, fill=fg, font=self.font)
         self._fill(self.base_color)
 
     def cancel(self):
@@ -298,6 +331,157 @@ class RoundedButton(tk.Canvas):
             self.command()
 
 
+# ------------------------------------------------------------ slim scrollbar
+class SlimScrollbar(tk.Canvas):
+    """Windows 11-style overlay scrollbar: transparent track, pill thumb.
+
+    ``command`` is called with a single float (the new first-visible
+    fraction), e.g. ``command=text.yview_moveto``.
+    """
+
+    THICKNESS = 12
+
+    def __init__(self, parent, orient="vertical", command=None, colors=None, bg=None):
+        self.orient = orient
+        self.command = command or (lambda _frac: None)
+        self.colors = colors or {}
+        self._bg = bg or self.colors.get("text_bg", "#202020")
+        self._first = 0.0
+        self._last = 1.0
+        self._hover = False
+        self._dragging = False
+        self._grab_offset = 0.0
+        vertical = orient == "vertical"
+        super().__init__(
+            parent,
+            width=self.THICKNESS if vertical else 1,
+            height=1 if vertical else self.THICKNESS,
+            bg=self._bg,
+            highlightthickness=0,
+            bd=0,
+            relief="flat",
+        )
+        self.bind("<Configure>", lambda _e: self._redraw())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_motion)
+        self.bind("<ButtonRelease-1>", self._on_release)
+
+    # ------------------------------------------------------------ public API
+    def set(self, first, last):
+        try:
+            first, last = float(first), float(last)
+        except (TypeError, ValueError):
+            return
+        self._first = max(0.0, min(1.0, first))
+        self._last = max(self._first, min(1.0, last))
+        self._redraw()
+
+    def get(self):
+        return (self._first, self._last)
+
+    def set_colors(self, colors, bg=None):
+        self.colors = colors or {}
+        if bg is not None:
+            self._bg = bg
+        self.configure(bg=self._bg)
+        self._redraw()
+
+    # ------------------------------------------------------------ drawing
+    def _thumb_color(self):
+        key = "scrollbar_hover" if (self._hover or self._dragging) else "scrollbar"
+        color = self.colors.get(key)
+        if color:
+            return color
+        return mix(self._bg, self.colors.get("fg", "#F3F3F3"), 0.35)
+
+    def _redraw(self):
+        if not self.winfo_exists():
+            return
+        self.delete("thumb")
+        if self._first <= 0.0 and self._last >= 1.0:
+            return  # everything visible: overlay hidden, like Windows 11
+        w = self.winfo_width() if self.winfo_width() > 1 else self.winfo_reqwidth()
+        h = self.winfo_height() if self.winfo_height() > 1 else self.winfo_reqheight()
+        if w <= 1 or h <= 1:
+            return
+        vertical = self.orient == "vertical"
+        span = max(0.0, self._last - self._first)
+        thick = 8 if (self._hover or self._dragging) else 5
+        color = self._thumb_color()
+        if vertical:
+            x0 = (w - thick) / 2
+            length = min(h, max(20.0, span * h))
+            y0 = min(self._first * h, h - length)
+            self._pill(x0, y0, x0 + thick, y0 + length, color)
+        else:
+            y0 = (h - thick) / 2
+            length = min(w, max(20.0, span * w))
+            x0 = min(self._first * w, w - length)
+            self._pill(x0, y0, x0 + length, y0 + thick, color)
+
+    def _pill(self, x0, y0, x1, y1, color):
+        r = min((x1 - x0) / 2, (y1 - y0) / 2)
+        if r <= 0:
+            return
+        for item in (
+            self.create_rectangle(x0 + r, y0, x1 - r, y1, fill=color, outline="", tags="thumb"),
+            self.create_rectangle(x0, y0 + r, x1, y1 - r, fill=color, outline="", tags="thumb"),
+            self.create_arc(x0, y0, x0 + 2 * r, y0 + 2 * r, start=90, extent=90, fill=color, outline="", tags="thumb"),
+            self.create_arc(x1 - 2 * r, y0, x1, y0 + 2 * r, start=0, extent=90, fill=color, outline="", tags="thumb"),
+            self.create_arc(x0, y1 - 2 * r, x0 + 2 * r, y1, start=180, extent=90, fill=color, outline="", tags="thumb"),
+            self.create_arc(x1 - 2 * r, y1 - 2 * r, x1, y1, start=270, extent=90, fill=color, outline="", tags="thumb"),
+        ):
+            _ = item
+
+    # ------------------------------------------------------------ events
+    def _fraction(self, event):
+        if self.orient == "vertical":
+            size = self.winfo_height()
+            return max(0.0, min(1.0, event.y / size)) if size > 1 else 0.0
+        size = self.winfo_width()
+        return max(0.0, min(1.0, event.x / size)) if size > 1 else 0.0
+
+    def _jump(self, fraction):
+        max_first = max(0.0, 1.0 - (self._last - self._first))
+        self.command(max(0.0, min(max_first, fraction)))
+
+    def _on_enter(self, _event=None):
+        self._hover = True
+        self._redraw()
+
+    def _on_leave(self, _event=None):
+        self._hover = False
+        if not self._dragging:
+            self._redraw()
+
+    def _on_press(self, event):
+        if self._first <= 0.0 and self._last >= 1.0:
+            return "break"
+        frac = self._fraction(event)
+        self._dragging = True
+        self._hover = True
+        if self._first <= frac <= self._last:
+            self._grab_offset = frac - self._first
+        else:
+            self._grab_offset = (self._last - self._first) / 2
+            self._jump(frac - self._grab_offset)
+        self._redraw()
+        return "break"
+
+    def _on_motion(self, event):
+        if not self._dragging:
+            return None
+        self._jump(self._fraction(event) - self._grab_offset)
+        return "break"
+
+    def _on_release(self, _event=None):
+        self._dragging = False
+        self._redraw()
+        return "break"
+
+
 # ------------------------------------------------------------ scrollframe
 class ScrollFrame(ttk.Frame):
     """A scrollable frame with optional animated wheel scrolling."""
@@ -313,7 +497,10 @@ class ScrollFrame(ttk.Frame):
         self.canvas = tk.Canvas(
             self, bg=self.bg, highlightthickness=0, bd=0, relief="flat"
         )
-        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.vbar = SlimScrollbar(
+            self, orient="vertical", command=self.canvas.yview_moveto,
+            colors=colors, bg=self.bg,
+        )
         self.inner = tk.Frame(self.canvas, bg=self.bg)
         self.window_id = self.canvas.create_window(
             (0, 0), window=self.inner, anchor="nw"
@@ -374,9 +561,10 @@ class ScrollFrame(ttk.Frame):
 
     def set_colors(self, colors, bg_key="sidebar_bg"):
         self.colors = colors
-        self.bg = colors.get(bg_key, "#181818")
+        self.bg = colors.get(bg_key, "#202020")
         self.canvas.configure(bg=self.bg)
         self.inner.configure(bg=self.bg)
+        self.vbar.set_colors(colors, bg=self.bg)
 
     def set_smooth(self, get_smooth):
         self.get_smooth = get_smooth

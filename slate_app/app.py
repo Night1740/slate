@@ -37,6 +37,8 @@ class SlateApp:
         self.active_tab = None
         self.find_dialog = None
         self.tm_dialog = None
+        self.font_dialog = None
+        self.settings_dialog = None
         self.sidebar_visible = bool(self.state.get("show_sidebar", True))
 
         self.wrap_var = tk.BooleanVar(value=bool(self.state["word_wrap"]))
@@ -65,8 +67,6 @@ class SlateApp:
             pass
 
     def _build_ui(self):
-        self._build_menu()
-
         # Pack the status bar before the paned window so it always reserves
         # its strip, even in short windows where the paned pane's requested
         # height would otherwise squeeze it off-screen.
@@ -80,15 +80,28 @@ class SlateApp:
         self.status_right = ttk.Label(self.statusbar, style="Status.TLabel")
         self.status_right.pack(side="right")
 
-        self.paned = ttk.PanedWindow(self.root, orient="horizontal")
+        # Grid container instead of ttk.PanedWindow: its clam sash grip
+        # draws a stray pill in the divider (and the sash wastes 6px).
+        # We use a plain draggable divider strip instead.
+        self.paned = tk.Frame(self.root, bg=self.colors["app_bg"])
         self.paned.pack(fill="both", expand=True)
+        self.paned.columnconfigure(0, weight=1)
+        self.paned.columnconfigure(2, minsize=0)
+        self.paned.rowconfigure(0, weight=1)
 
         left = ttk.Frame(self.paned)
-        self.tabbar = tk.Frame(left, bg=self.colors["panel_bg"], height=36)
+        self.tabbar = tk.Frame(left, bg=self.colors["panel_bg"], height=40)
         self.tabbar.pack(fill="x", side="top")
         self.tabbar.pack_propagate(False)
         self.tab_border = tk.Frame(left, bg=self.colors["border"], height=1)
         self.tab_border.pack(fill="x", side="top")
+        # Windows 11 Notepad-style command bar under the tab strip:
+        # dropdown menus on the left, quick actions on the right.
+        self.commandbar = tk.Frame(left, bg=self.colors["panel_bg"], height=38)
+        self.commandbar.pack(fill="x", side="top")
+        self.commandbar.pack_propagate(False)
+        self.command_border = tk.Frame(left, bg=self.colors["border"], height=1)
+        self.command_border.pack(fill="x", side="top")
         self.editor_area = ttk.Frame(left)
         self.editor_area.pack(fill="both", expand=True)
         self._build_nav_actions()
@@ -103,15 +116,18 @@ class SlateApp:
         self.sidebar_view = self.state.get("sidebar_view", "bookmarks")
         self._sync_sidebar_view()
 
-        self.paned.add(left, weight=1)
+        left.grid(row=0, column=0, sticky="nsew")
+        self.pane_divider = tk.Frame(
+            self.paned, bg=self.colors["border"], width=6,
+            cursor="sb_h_double_arrow",
+        )
+        self.pane_divider.bind("<B1-Motion>", self._on_divider_drag)
         if self.sidebar_visible:
-            self.paned.add(self.sidebar_host, weight=0)
-            try:
-                self.paned.paneconfig(
-                    self.sidebar_host, width=int(self.state["sidebar_width"])
-                )
-            except Exception:
-                pass
+            self.paned.columnconfigure(
+                2, minsize=int(self.state.get("sidebar_width", 300))
+            )
+            self.pane_divider.grid(row=0, column=1, sticky="ns")
+            self.sidebar_host.grid(row=0, column=2, sticky="nsew")
 
         self.refresh_tabbar()
         self.update_statusbar()
@@ -124,10 +140,11 @@ class SlateApp:
         kind="normal",
         width=None,
         height=26,
-        radius=8,
+        radius=6,
         font_size=9,
         selected=False,
         parent_bg=None,
+        padx=12,
     ):
         return RoundedButton(
             parent,
@@ -142,28 +159,49 @@ class SlateApp:
             selected=selected,
             animate=bool(self.state.get("ui_motion", True)),
             parent_bg=parent_bg or self.colors["app_bg"],
+            padx=padx,
         )
 
-    def _build_menu(self):
-        c = self.colors
-        menubar = tk.Menu(
-            self.root,
-            bg=c["app_bg"],
-            fg=c["fg"],
-            activebackground=c["button_active"],
-            activeforeground=c["fg"],
-        )
-        self.root.configure(menu=menubar)
-
-        def menu():
-            return tk.Menu(
-                menubar,
-                tearoff=0,
-                bg=c["app_bg"],
-                fg=c["fg"],
-                activebackground=c["button_active"],
-                activeforeground=c["fg"],
+    def _build_command_menus(self):
+        """Rebuild the dropdown menu buttons in the command bar."""
+        for child in list(self.menu_actions.winfo_children()):
+            child.destroy()
+        self.menu_buttons = {}
+        for label, kind in (
+            ("File", "file"),
+            ("Edit", "edit"),
+            ("Format", "format"),
+            ("View", "view"),
+            ("Bookmarks", "bookmarks"),
+            ("Help", "help"),
+        ):
+            btn = self.make_button(
+                self.menu_actions, label, kind="ghost", height=28, radius=6,
+                parent_bg=self.colors["panel_bg"],
             )
+            btn.command = lambda k=kind, b=btn: self._show_menu(k, b)
+            btn.pack(side="left", padx=(0, 2))
+            self.menu_buttons[kind] = btn
+
+    def _show_menu(self, kind, anchor):
+        c = self.colors
+        created = []
+
+        def menu(parent=None):
+            m = tk.Menu(
+                parent or anchor,
+                tearoff=0,
+                bg=c["card_bg"],
+                fg=c["fg"],
+                activebackground=c["hover_bg"],
+                activeforeground=c["fg"],
+                relief="flat",
+                bd=1,
+                activeborderwidth=0,
+                font=("Segoe UI", 9),
+            )
+            created.append(m)
+            return m
 
         file_m = menu()
         file_m.add_command(label="New\tCtrl+N", command=self.new_tab)
@@ -175,7 +213,9 @@ class SlateApp:
         file_m.add_separator()
         file_m.add_command(label="Close tab\tCtrl+W", command=self.close_tab)
         file_m.add_command(label="Exit", command=self.on_exit)
-        menubar.add_cascade(label="File", menu=file_m)
+        if kind == "file":
+            self._post_menu(file_m, anchor)
+            return
 
         edit_m = menu()
         edit_m.add_command(label="Undo\tCtrl+Z", command=self.edit_undo)
@@ -196,7 +236,9 @@ class SlateApp:
         edit_m.add_separator()
         edit_m.add_command(label="Select All\tCtrl+A", command=self.select_all)
         edit_m.add_command(label="Time/Date\tF5", command=self.insert_datetime)
-        menubar.add_cascade(label="Edit", menu=edit_m)
+        if kind == "edit":
+            self._post_menu(edit_m, anchor)
+            return
 
         fmt_m = menu()
         fmt_m.add_checkbutton(
@@ -208,11 +250,13 @@ class SlateApp:
         fmt_m.add_command(label="Zoom Out\tCtrl+-", command=lambda: self.zoom(-1))
         fmt_m.add_command(label="Reset Zoom\tCtrl+0", command=self.reset_zoom)
         fmt_m.add_separator()
-        endings = menu()
+        endings = menu(fmt_m)
         endings.add_command(label="Windows (CRLF)", command=lambda: self.set_line_ending("crlf"))
         endings.add_command(label="Unix (LF)", command=lambda: self.set_line_ending("lf"))
         fmt_m.add_cascade(label="Line Endings", menu=endings)
-        menubar.add_cascade(label="Format", menu=fmt_m)
+        if kind == "format":
+            self._post_menu(fmt_m, anchor)
+            return
 
         view_m = menu()
         view_m.add_checkbutton(
@@ -246,7 +290,9 @@ class SlateApp:
         )
         view_m.add_separator()
         view_m.add_command(label="Settings...", command=self.show_settings)
-        menubar.add_cascade(label="View", menu=view_m)
+        if kind == "view":
+            self._post_menu(view_m, anchor)
+            return
 
         bm_m = menu()
         bm_m.add_command(
@@ -255,11 +301,35 @@ class SlateApp:
         )
         bm_m.add_command(label="Toggle List / Reel", command=self.toggle_bookmark_mode)
         bm_m.add_command(label="Add group", command=lambda: self.sidebar.add_group())
-        menubar.add_cascade(label="Bookmarks", menu=bm_m)
+        if kind == "bookmarks":
+            self._post_menu(bm_m, anchor)
+            return
 
         help_m = menu()
         help_m.add_command(label="About Slate", command=self.show_about)
-        menubar.add_cascade(label="Help", menu=help_m)
+        if kind == "help":
+            self._post_menu(help_m, anchor)
+            return
+
+    def _post_menu(self, menu, anchor):
+        # Orphan menus from earlier sections of _show_menu hang off the
+        # anchor button; drop them (submenus hang off the menu itself).
+        for child in list(anchor.winfo_children()):
+            if isinstance(child, tk.Menu) and child is not menu and child.master is anchor:
+                try:
+                    child.destroy()
+                except tk.TclError:
+                    pass
+        try:
+            menu.tk_popup(
+                anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height() + 2
+            )
+        except tk.TclError:
+            pass
+        try:
+            menu.destroy()
+        except tk.TclError:
+            pass
 
     def _build_sidebar_switcher(self):
         """Small Bookmarks / Search switcher at the top of the sidebar."""
@@ -304,8 +374,12 @@ class SlateApp:
         self.set_sidebar_view("search")
 
     def _build_nav_actions(self):
-        """Quick actions live on the right of the single tab/nav bar."""
-        self.nav_actions = tk.Frame(self.tabbar, bg=self.colors["panel_bg"])
+        """Dropdown menus (left) and quick actions (right) in the command bar."""
+        self.menu_actions = tk.Frame(self.commandbar, bg=self.colors["panel_bg"])
+        self.menu_actions.pack(side="left", fill="y", padx=(6, 0))
+        self._build_command_menus()
+
+        self.nav_actions = tk.Frame(self.commandbar, bg=self.colors["panel_bg"])
         self.nav_actions.pack(side="right", fill="y", padx=(6, 6))
         self.toolbar_buttons = []
 
@@ -317,7 +391,7 @@ class SlateApp:
                 kind=kind,
                 width=width,
                 height=28,
-                radius=8,
+                radius=6,
                 font_size=font_size,
                 parent_bg=self.colors["panel_bg"],
             )
@@ -385,22 +459,28 @@ class SlateApp:
                 selected=tab is self.active_tab,
                 height=32,
                 radius=9,
+                padx=30,
                 parent_bg=self.colors["panel_bg"],
             )
             if tab.id == animate_id:
                 btn.animate_in()
-            btn.pack(side="left")
-            self.make_button(
+            btn.pack(side="left", pady=4)
+            close_btn = self.make_button(
                 frame,
                 "×",
                 command=lambda t=tab: self.close_tab(t),
                 kind="icon",
                 width=22,
                 height=22,
-                radius=7,
+                radius=6,
                 font_size=11,
-                parent_bg=self.colors["panel_bg"],
-            ).pack(side="left", padx=(2, 4))
+                parent_bg=(
+                    self.colors["tab_active"]
+                    if tab is self.active_tab
+                    else self.colors["panel_bg"]
+                ),
+            )
+            close_btn.place(x=btn.btn_width - 26, y=9)
             frame.pack(side="left")
         self.make_button(
             self.tabbar,
@@ -409,10 +489,10 @@ class SlateApp:
             kind="icon",
             width=26,
             height=26,
-            radius=8,
+            radius=6,
             font_size=12,
             parent_bg=self.colors["panel_bg"],
-        ).pack(side="left", padx=(6, 0))
+        ).pack(side="left", padx=(6, 0), pady=7)
 
     def new_tab(
         self,
@@ -676,7 +756,7 @@ class SlateApp:
             self.find_dialog.find_next()
 
     def show_font_dialog(self):
-        FontDialog(self)
+        self.font_dialog = FontDialog(self)
 
     def show_about(self):
         messagebox.showinfo(
@@ -742,9 +822,24 @@ class SlateApp:
         self.colors = apply_theme(self.root, self.style, self.state["theme"])
         self.theme_var.set(self.state["theme"] == "dark")
 
-        # Rebuild menus so they adopt the new palette.
-        self.root.configure(menu=None)
-        self._build_menu()
+        # Rebuild the command-bar dropdowns and refresh any open dialogs
+        # so every surface adopts the new palette consistently.
+        self.commandbar.configure(bg=self.colors["panel_bg"])
+        self.command_border.configure(bg=self.colors["border"])
+        self.pane_divider.configure(bg=self.colors["border"])
+        self.menu_actions.configure(bg=self.colors["panel_bg"])
+        self._build_command_menus()
+        for attr in ("find_dialog", "settings_dialog", "font_dialog", "tm_dialog"):
+            dialog = getattr(self, attr, None)
+            if dialog is None:
+                continue
+            try:
+                if dialog.top.winfo_exists():
+                    dialog.refresh_theme()
+                else:
+                    setattr(self, attr, None)
+            except tk.TclError:
+                setattr(self, attr, None)
 
         self.nav_actions.configure(bg=self.colors["panel_bg"])
         for child in self.nav_actions.winfo_children():
@@ -752,7 +847,7 @@ class SlateApp:
                 child.configure(bg=self.colors["border"])
         for button in self.toolbar_buttons:
             button.configure(bg=self.colors["panel_bg"])
-            button.set_colors(self.colors)
+            button.set_colors(self.colors, parent_bg=self.colors["panel_bg"])
         self.tabbar.configure(bg=self.colors["panel_bg"])
         self.tab_border.configure(bg=self.colors["border"])
         for child in self.tabbar.winfo_children():
@@ -763,7 +858,7 @@ class SlateApp:
         self.view_switcher.configure(bg=self.colors["panel_bg"])
         for btn in self.view_buttons.values():
             btn.configure(bg=self.colors["panel_bg"])
-            btn.set_colors(self.colors)
+            btn.set_colors(self.colors, parent_bg=self.colors["panel_bg"])
 
         for tab in self.tabs:
             tab.apply_theme(self.colors)
@@ -788,18 +883,28 @@ class SlateApp:
             self.statusbar.pack_forget()
         self.request_state_save()
 
+    def _on_divider_drag(self, event):
+        if not self.sidebar_visible:
+            return "break"
+        right = self.root.winfo_rootx() + self.root.winfo_width()
+        desired = max(200, min(640, right - event.x_root))
+        self.paned.columnconfigure(2, minsize=desired)
+        self.state["sidebar_width"] = desired
+        self.request_state_save()
+        return "break"
+
     def toggle_sidebar(self):
         if self.sidebar_visible:
-            self.paned.forget(self.sidebar_host)
+            self.pane_divider.grid_remove()
+            self.sidebar_host.grid_remove()
+            self.paned.columnconfigure(2, minsize=0)
             self.sidebar_visible = False
         else:
-            self.paned.add(self.sidebar_host, weight=0)
-            try:
-                self.paned.paneconfig(
-                    self.sidebar_host, width=int(self.state["sidebar_width"])
-                )
-            except Exception:
-                pass
+            self.paned.columnconfigure(
+                2, minsize=int(self.state.get("sidebar_width", 300))
+            )
+            self.pane_divider.grid(row=0, column=1, sticky="ns")
+            self.sidebar_host.grid(row=0, column=2, sticky="nsew")
             self.sidebar_visible = True
         self.state["show_sidebar"] = self.sidebar_visible
         self.sidebar_var.set(self.sidebar_visible)
