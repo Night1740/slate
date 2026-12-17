@@ -181,8 +181,9 @@ class EditorTab:
         self.text.bind("<Control-d>", self._select_next_occurrence)
         self.text.bind("<Escape>", self._clear_multi_cursor)
         self.text.bind("<Configure>", lambda e: self.redraw_gutter())
-        # Bracket pair matching
-        self.text.bind("<Key>", self._on_key_for_brackets)
+        # NOTE: bracket handling lives inside _on_key_press. Binding "<Key>"
+        # separately would replace the "<KeyPress>" binding (same sequence)
+        # and silently disable typing-speed/multi-cursor handling.
 
     def _on_yview(self, first, last):
         self.vscroll.set(first, last)
@@ -472,6 +473,10 @@ class EditorTab:
         self._schedule_wpm_refresh()
         if self.app.active_tab is self:
             self.app.update_statusbar()
+        # Bracket auto-close runs after typing-speed recording, in the same
+        # handler (a separate "<Key>" bind would replace this binding).
+        if event.char and event.char in self.BRACKET_PAIRS:
+            return self._on_key_for_brackets(event)
         return None
 
     # --------------------------------------------------------------- content
@@ -499,39 +504,6 @@ class EditorTab:
         self.text.tag_remove("find_match", "1.0", "end")
 
     # --------------------------------------------------------------- typing speed
-    def _on_key_press(self, event=None):
-        if event is None:
-            return None
-
-        # Handle multi-cursor typing
-        if self._multi_cursor_active and event.char and len(event.char) == 1 and event.char.isprintable():
-            return self._multi_cursor_insert(event.char)
-
-        # Handle multi-cursor backspace/delete
-        if self._multi_cursor_active and event.keysym in ("BackSpace", "Delete"):
-            return self._multi_cursor_delete(event.keysym == "BackSpace")
-
-        char = event.char or ""
-        if len(char) == 1 and char.isprintable():
-            delta = 1
-        elif event.keysym in ("BackSpace", "Delete"):
-            delta = -1
-        else:
-            return None
-        now = time.monotonic()
-        self._typing_events.append((now, delta))
-        if self._last_type_time is not None:
-            gap = min(max(now - self._last_type_time, 0.0), TYPING_WINDOW_SECONDS)
-            self._session_active += gap
-        self._last_type_time = now
-        self._session_keys += 1
-        self._session_net = max(0, self._session_net + delta)
-        self._prune_typing(now)
-        self._schedule_wpm_refresh()
-        if self.app.active_tab is self:
-            self.app.update_statusbar()
-        return None
-
     def _multi_cursor_insert(self, char):
         """Insert char at all cursor positions."""
         text = self.text

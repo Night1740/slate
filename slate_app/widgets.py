@@ -447,6 +447,7 @@ class PopupMenu:
             "<ButtonPress-1>", self._on_outside_press, add="+"
         )
         self.top.bind("<Escape>", lambda _e: self.close())
+        self.top.bind("<FocusOut>", lambda _e: None if self.child else self.close())
         self.top.bind("<Up>", lambda _e: self._move(-1))
         self.top.bind("<Down>", lambda _e: self._move(1))
         self.top.bind("<Return>", lambda _e: self._activate_key())
@@ -573,14 +574,40 @@ class PopupMenu:
     def _on_outside_press(self, event):
         if self._closed:
             return None
-        if self._inside(event.widget, self.top):
+        x_root = getattr(event, "x_root", None)
+        y_root = getattr(event, "y_root", None)
+        if x_root is None or y_root is None:
+            # Synthetic events without coordinates: fall back to widget tree.
+            if self._inside(event.widget, self.top):
+                return None
+            if self.child is not None and self._inside(event.widget, self.child.top):
+                return None
+            if self.parent_menu is not None:
+                self.close()
+            else:
+                self.close_all("outside")
             return None
-        if self.child is not None and self._inside(event.widget, self.child.top):
+
+        def contains(top):
+            try:
+                x0 = top.winfo_rootx()
+                y0 = top.winfo_rooty()
+                return (
+                    x0 <= x_root < x0 + top.winfo_width()
+                    and y0 <= y_root < y0 + top.winfo_height()
+                )
+            except tk.TclError:
+                return False
+
+        if contains(self.top):
             return None
-        # Don't close if clicking the anchor button
-        if self.anchor is not None and self._inside(event.widget, self.anchor):
+        if self.child is not None and contains(self.child.top):
             return None
-        self.close_all("outside")
+        # Clicked outside: a submenu closes only itself, a root menu closes all.
+        if self.parent_menu is not None:
+            self.close()
+        else:
+            self.close_all("outside")
         return None
 
     # ------------------------------------------------------------ lifecycle
