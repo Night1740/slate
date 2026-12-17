@@ -509,12 +509,12 @@ class SearchPanel:
                     if w is match_lbl:
                         continue
                     try:
-                        animate_bg(w, mix(base, c["accent"], 0.2), base, ms=240, steps=7)
+                        animate_bg(w, mix(base, c["fg"], 0.15), base, ms=200, steps=7)
                     except tk.TclError:
                         pass
                 if match_lbl is not None:
                     try:
-                        animate_bg(match_lbl, mix(match_tint, c["accent"], 0.35), match_tint, ms=240, steps=7)
+                        animate_bg(match_lbl, mix(match_tint, c["fg"], 0.2), match_tint, ms=200, steps=7)
                     except tk.TclError:
                         pass
 

@@ -146,13 +146,15 @@ class BookmarkSidebar:
     def _fade_in(self, widgets, base, delay=0):
         if not self.app.state.get("ui_motion", True):
             return
-        accent = self.app.colors.get("accent", "#005FB8")
+        # Neutral lighten-to-base fade (not an accent tint, which reads as
+        # "everything turned blue" when the whole list re-renders).
+        fg = self.app.colors.get("fg", "#F3F3F3")
 
         def go():
             for w in widgets:
                 try:
                     if w.winfo_exists():
-                        animate_bg(w, mix(base, accent, 0.25), base, ms=280, steps=8)
+                        animate_bg(w, mix(base, fg, 0.18), base, ms=200, steps=7)
                 except tk.TclError:
                     pass
 
@@ -476,7 +478,7 @@ class BookmarkSidebar:
             highlightbackground=c["card_border"], highlightthickness=1,
         )
         card.pack(fill="both", expand=True, padx=10, pady=4)
-        animate_bg(card, mix(c["card_bg"], c["accent"], 0.22), c["card_bg"], ms=320)
+        animate_bg(card, mix(c["card_bg"], c["fg"], 0.15), c["card_bg"], ms=260)
 
         inner = tk.Frame(card, bg=c["card_bg"])
         inner.pack(fill="both", expand=True, padx=14, pady=14)

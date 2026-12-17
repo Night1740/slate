@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 
-from .widgets import ScrollFrame
+from .widgets import PopupMenu, ScrollFrame
 from .syntax import get_file_icon
 
 
@@ -200,29 +200,29 @@ class FileExplorer:
             messagebox.showerror("Slate", f"Could not open file:\n{e}", parent=self.frame)
 
     def _show_context_menu(self, path, event):
-        c = self.app.colors
         is_dir = os.path.isdir(path)
-        menu = tk.Menu(self.frame, tearoff=0, bg=c["button_bg"], fg=c["fg"],
-                       activebackground=c["button_hover"], activeforeground=c["fg"])
-
         if is_dir:
-            menu.add_command(label="New File", command=lambda: self._new_file(path))
-            menu.add_command(label="New Folder", command=lambda: self._new_folder(path))
-            menu.add_separator()
-            menu.add_command(label="Delete", command=lambda: self._delete(path))
+            items = [
+                ("command", "New File", "", lambda: self._new_file(path)),
+                ("command", "New Folder", "", lambda: self._new_folder(path)),
+                ("separator",),
+                ("command", "Delete", "", lambda: self._delete(path)),
+            ]
         else:
-            menu.add_command(label="Open", command=lambda: self._open_file(path))
-            menu.add_separator()
-            menu.add_command(label="Delete", command=lambda: self._delete(path))
-
-        menu.add_separator()
-        menu.add_command(label="Copy Path", command=lambda: self._copy_path(path))
-        menu.add_command(label="Reveal in Explorer", command=lambda: self._reveal_in_explorer(path))
-
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+            items = [
+                ("command", "Open", "", lambda: self._open_file(path)),
+                ("separator",),
+                ("command", "Delete", "", lambda: self._delete(path)),
+            ]
+        items += [
+            ("separator",),
+            ("command", "Copy Path", "", lambda: self._copy_path(path)),
+            ("command", "Reveal in Explorer", "", lambda: self._reveal_in_explorer(path)),
+        ]
+        self._context_popup = PopupMenu(
+            self.frame, event.x_root, event.y_root, items, self.app.colors,
+            animate=bool(self.app.state.get("ui_motion", True)),
+        )
 
     def _new_file(self, dir_path):
         name = self.app.simple_dialog("New File", "File name:", parent=self.frame)
