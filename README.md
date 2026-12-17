@@ -1,0 +1,91 @@
+# Slate
+
+A Notepad-style text editor for Windows with one big addition: a **bookmark shelf** on the right for your important files.
+
+All your tabs stay open and behave like normal Notepad tabs. Star the ones that matter and they appear in the shelf, in **List** or **Reel** mode, organized into groups. Each bookmark remembers the exact cursor position inside the file.
+
+## Download (Windows desktop app)
+
+Grab `Slate.exe` from the [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) — no Python needed, just double-click it. This is the preserved pre-Phase-1 baseline build.
+
+## Run from source
+
+Double-click `run_slate.bat`, or:
+
+```powershell
+cd C:\Users\91958\projects\slate
+python slate.py
+```
+
+Python 3 with Tkinter is required (already available on this machine).
+
+To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_exe.bat` (output: `dist\Slate.exe`).
+
+## What's included
+
+### Familiar Notepad features
+- Multiple tabs with close buttons, unsaved-change dot, and `Ctrl+1`–`Ctrl+9` quick switching
+- Open / Save / Save As, UTF-8 / UTF-8-BOM / CP1252 detection, CRLF vs LF line endings
+- Undo / redo, cut / copy / paste, select all, time & date
+- Find and Replace with match case, whole word, regex, wrap-around, live highlighting, dry-run before Replace All
+- Font picker, zoom, word wrap, status bar with line/column, word count, character count
+- VS Code-style light and dark themes
+- Session restore: reopen all tabs, unsaved text, and cursor positions after a restart or crash
+
+### The Slate addition
+- `Ctrl+D` bookmarks the current file (or removes the bookmark if it's already pinned)
+- Right sidebar with **List** and **Reel** views (`List/Reel` button)
+- Groups: Work, Personal, Today by default — add, rename, recolor, delete, and move bookmarks between them
+- Deep bookmarks: clicking a bookmark jumps to the file and restores the exact line/column where you left off
+- Reel mode: flip through bookmarked files one card at a time with arrows or the mouse wheel
+- Bookmarked untitled scratch tabs survive being closed — the shelf keeps their content
+
+### VS Code-inspired UI and motion
+
+- One combined tab/nav bar (tabs on the left, quick actions on the right), no separate toolbar
+- Dark+/Light+-style palettes, rounded buttons, line-number gutter, active-line highlight, blue status bar
+- Smooth caret with animated movement and configurable blinking style
+- Animated editor scrolling and animated bookmark-list scrolling
+- Soft fade-in motion for new tabs, bookmark rows, and reel cards
+- **View → Settings…** (or the ⚙ button on the single tab/nav bar) exposes:
+  - `Editor: Cursor Smooth Caret Animation`
+  - `Editor: Cursor Blinking` — `smooth`, `blink`, `phase`, `expand`, `solid`
+  - `Editor: Smooth Scrolling`
+  - `Workbench › List: Smooth Scrolling`
+  - `UI Motion` master switch and animation-speed slider
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` / `Ctrl+T` | New tab |
+| `Ctrl+O` | Open file(s) |
+| `Ctrl+S` | Save |
+| `Ctrl+Shift+S` | Save As |
+| `Ctrl+W` | Close tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+1` … `Ctrl+9` | Jump to tab N |
+| `Ctrl+F` / `Ctrl+H` | Find / Replace |
+| `F3` | Find next |
+| `F5` | Insert time and date |
+| `Ctrl+D` | Bookmark current file |
+| `Ctrl+B` | Toggle bookmark sidebar |
+| `Ctrl+Shift+D` | Toggle dark mode |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Ctrl+Mouse Wheel` | Zoom |
+
+## Where things are stored
+
+Settings, bookmarks, and session data live in:
+
+```
+%APPDATA%\Slate\state.json
+```
+
+Delete that file to reset Slate to a blank state.
+
+## Notes / limitations
+
+- This is a separate app; the built-in signed Windows Notepad cannot be modified.
+- Spell-check is not included yet (Tkinter has no built-in spell checker).
+- "All features of Windows Notepad" is interpreted as the practical everyday set above; things like Notepad's cloud integration are not replicated.
