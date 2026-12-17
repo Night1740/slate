@@ -350,6 +350,9 @@ class SettingsDialog:
         )
         self.motion_var = tk.BooleanVar(value=bool(s.get("ui_motion", True)))
         self.speed_var = tk.DoubleVar(value=float(s.get("animation_speed", 1.0)))
+        self.auto_save_var = tk.BooleanVar(value=bool(s.get("auto_save", True)))
+        self.auto_save_interval_var = tk.IntVar(value=int(s.get("auto_save_interval", 5)))
+        self.zoom_per_tab_var = tk.BooleanVar(value=bool(s.get("zoom_per_tab", True)))
 
         outer = ttk.Frame(self.top, padding=14)
         outer.grid(row=0, column=0, sticky="nsew")
@@ -400,6 +403,29 @@ class SettingsDialog:
             showvalue=True,
         ).grid(row=8, column=1, columnspan=2, sticky="w")
 
+        section(outer, "Files", 9)
+        self._check(outer, 10, "Auto Save", self.auto_save_var)
+        tk.Label(outer, text="Auto Save Interval (seconds)", bg=c["app_bg"], fg=c["fg"]).grid(
+            row=11, column=0, sticky="w"
+        )
+        tk.Scale(
+            outer,
+            from_=1,
+            to_=60,
+            resolution=1,
+            orient="horizontal",
+            variable=self.auto_save_interval_var,
+            bg=c["app_bg"],
+            fg=c["fg"],
+            highlightbackground=c["app_bg"],
+            troughcolor=c["button_bg"],
+            length=220,
+            showvalue=True,
+        ).grid(row=11, column=1, columnspan=2, sticky="w")
+
+        section(outer, "Editor", 12)
+        self._check(outer, 13, "Zoom Per Tab", self.zoom_per_tab_var)
+
         btns = ttk.Frame(outer)
         btns.grid(row=9, column=0, columnspan=3, sticky="e", pady=(14, 0))
         app.make_button(btns, "Cancel", self.top.destroy, kind="ghost",
@@ -432,5 +458,8 @@ class SettingsDialog:
         s["list_smooth_scrolling"] = bool(self.list_scroll_var.get())
         s["ui_motion"] = bool(self.motion_var.get())
         s["animation_speed"] = float(self.speed_var.get())
+        s["auto_save"] = bool(self.auto_save_var.get())
+        s["auto_save_interval"] = int(self.auto_save_interval_var.get())
+        s["zoom_per_tab"] = bool(self.zoom_per_tab_var.get())
         self.app.apply_settings()
         self.top.destroy()

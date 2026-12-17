@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .caret import SmoothCaret
 from .state import new_id
+from .syntax import detect_language, get_rules, get_file_icon
 from .widgets import SlimScrollbar
 
 HISTORY_MAX = 200
@@ -35,6 +36,7 @@ class EditorTab:
         line=1,
         column=0,
         scroll_top=None,
+        zoom_level=0,
     ):
         self.app = app
         self.id = tab_id or new_id()
@@ -56,6 +58,7 @@ class EditorTab:
         self._session_keys = 0
         self._session_active = 0.0
         self._last_type_time = None
+        self.zoom_level = zoom_level
         _before = content.split("\n")[:max(0, line - 1)]
         _start_offset = sum(len(part) + 1 for part in _before) + max(0, column)
         self.history = [{
@@ -129,10 +132,19 @@ class EditorTab:
         )
         self.text.tag_configure("dimmed", foreground=c["muted"])
 
+        # Syntax tags will be configured in _configure_syntax_tags
+        self._configure_syntax_tags(c)
+
         self.text.insert("1.0", content)
         if self.typewriter:
             self.text.tag_add("dimmed", "1.0", "end")
         self.text.edit_modified(False)
+
+        # Syntax highlighting
+        self.language = detect_language(self.path, content)
+        self.file_icon = get_file_icon(self.language)
+        self._highlight_after = None
+        self._configure_syntax_tags(c)
 
         self.caret = SmoothCaret(
             self.text, c, app.state, is_active=lambda: self.app.active_tab is self
@@ -141,6 +153,11 @@ class EditorTab:
 
         self._scroll_after = None
         self._bind_events()
+
+        # Multi-cursor support
+        self.cursors = []  # list of (line, col) for each cursor
+        self._multi_cursor_active = False
+        self._multi_cursor_tag = "multicursor"
 
         self._cursor_after = None
         if line > 1 or column > 0 or scroll_top is not None:
@@ -160,7 +177,12 @@ class EditorTab:
         self.text.bind("<MouseWheel>", self._on_wheel)
         self.text.bind("<Control-MouseWheel>", self._on_ctrl_wheel)
         self.text.bind("<Control-BackSpace>", self._delete_prev_word)
+        self.text.bind("<Alt-Button-1>", self._add_cursor_at_click)
+        self.text.bind("<Control-d>", self._select_next_occurrence)
+        self.text.bind("<Escape>", self._clear_multi_cursor)
         self.text.bind("<Configure>", lambda e: self.redraw_gutter())
+        # Bracket pair matching
+        self.text.bind("<Key>", self._on_key_for_brackets)
 
     def _on_yview(self, first, last):
         self.vscroll.set(first, last)
@@ -250,6 +272,117 @@ class EditorTab:
         text.delete(f"{line}.{last.start()}", insert)
         return "break"
 
+    # -------------------------------------------------------- multi-cursor
+    def _add_cursor_at_click(self, event=None):
+        """Alt+Click: add a cursor at the clicked position."""
+        if event is None:
+            return "break"
+        text = self.text
+        index = text.index(f"@{event.x},{event.y}")
+        self._add_cursor(index)
+        return "break"
+
+    def _add_cursor(self, index):
+        """Add a cursor at the given index."""
+        text = self.text
+        if not self._multi_cursor_active:
+            # First extra cursor - save main cursor position
+            main = text.index("insert")
+            self.cursors = [main]
+            self._multi_cursor_active = True
+            self._setup_multi_cursor_tags()
+
+        if index not in self.cursors:
+            self.cursors.append(index)
+            self._update_multi_cursor_display()
+
+    def _setup_multi_cursor_tags(self):
+        """Configure tags for multi-cursor display."""
+        c = self.app.colors
+        self.text.tag_configure(self._multi_cursor_tag, background=c["accent"])
+        self.text.tag_configure("multicursor_caret", background=c["cursor"])
+
+    def _update_multi_cursor_display(self):
+        """Update visual indicators for all cursors."""
+        text = self.text
+        text.tag_remove(self._multi_cursor_tag, "1.0", "end")
+        text.tag_remove("multicursor_caret", "1.0", "end")
+        for idx in self.cursors:
+            line, col = idx.split(".")
+            end = f"{line}.{int(col) + 1}"
+            text.tag_add(self._multi_cursor_tag, idx, end)
+            # Draw caret-like indicator
+            text.tag_add("multicursor_caret", idx, idx)
+
+    def _clear_multi_cursor(self, event=None):
+        """Escape: clear all extra cursors."""
+        if self._multi_cursor_active:
+            self.text.tag_remove(self._multi_cursor_tag, "1.0", "end")
+            self.text.tag_remove("multicursor_caret", "1.0", "end")
+            self.cursors = []
+            self._multi_cursor_active = False
+        return "break"
+
+    def _select_next_occurrence(self, event=None):
+        """Ctrl+D: select next occurrence of current word/selection."""
+        text = self.text
+        # If there's a selection, use it as the search term
+        if text.tag_ranges("sel"):
+            sel_start = text.index("sel.first")
+            sel_end = text.index("sel.last")
+            search_text = text.get(sel_start, sel_end)
+            if "\n" in search_text:
+                return "break"
+        else:
+            # No selection - select current word
+            index = text.index("insert")
+            line, col = index.split(".")
+            line_start = f"{line}.0"
+            line_end = f"{line}.end"
+            line_text = text.get(line_start, line_end)
+            col = int(col)
+            # Find word boundaries
+            import re
+            word_match = None
+            for m in re.finditer(r"\w+", line_text):
+                if m.start() <= col <= m.end():
+                    word_match = m
+                    break
+            if not word_match:
+                return "break"
+            search_text = word_match.group()
+            sel_start = f"{line}.{word_match.start()}"
+            sel_end = f"{line}.{word_match.end()}"
+            text.tag_remove("sel", "1.0", "end")
+            text.tag_add("sel", sel_start, sel_end)
+            text.mark_set("insert", sel_end)
+
+        # Find next occurrence after current selection
+        content = text.get("1.0", "end")
+        start_offset = text.count("1.0", sel_end, "chars")[0]
+        idx = content.find(search_text, start_offset)
+        if idx == -1:
+            # Wrap around
+            idx = content.find(search_text)
+            if idx == -1:
+                return "break"
+
+        new_start = text.index(f"1.0+{idx}c")
+        new_end = text.index(f"1.0+{idx + len(search_text)}c")
+
+        if self._multi_cursor_active:
+            # Add as new cursor
+            self._add_cursor(new_start)
+            text.tag_add("sel", new_start, new_end)
+        else:
+            # Enter multi-cursor mode: keep current selection, add new one
+            self._add_cursor(text.index("insert"))
+            # Also add the new occurrence as a cursor
+            self._add_cursor(new_start)
+            text.tag_add("sel", new_start, new_end)
+
+        return "break"
+
     def _on_ctrl_wheel(self, event=None):
         if event.delta > 0:
             self.app.zoom(1)
@@ -257,31 +390,69 @@ class EditorTab:
             self.app.zoom(-1)
         return "break"
 
-    # --------------------------------------------------------------- content
-    def content(self):
-        return self.text.get("1.0", "end-1c")
+    # -------------------------------------------------------- bracket matching
+    BRACKET_PAIRS = {
+        "(": ")",
+        "[": "]",
+        "{": "}",
+        '"': '"',
+        "'": "'",
+        "`": "`",
+    }
 
-    def refresh_dirty(self):
-        if self._saved_snapshot is None:
-            self.dirty = True
-        else:
-            self.dirty = self.content() != self._saved_snapshot
-        return self.dirty
+    def _on_key_for_brackets(self, event=None):
+        """Auto-close brackets and quotes."""
+        if event is None:
+            return None
+        char = event.char
+        if char not in self.BRACKET_PAIRS:
+            return None
 
-    def mark_clean(self, path=None):
-        self._saved_snapshot = self.content()
-        self.dirty = False
-        if path:
-            self.path = path
-            self.label = Path(path).name
+        text = self.text
+        # Don't auto-close if there's a selection (wrap selection instead)
+        if text.tag_ranges("sel"):
+            return self._wrap_selection_with_brackets(char)
 
-    def clear_find_tags(self):
-        self.text.tag_remove("find_match", "1.0", "end")
+        insert = text.index("insert")
+        # Check if next char is the closing bracket - if so, skip over it
+        next_char = text.get(insert, f"{insert}+1c")
+        if next_char == self.BRACKET_PAIRS[char]:
+            text.mark_set("insert", f"{insert}+1c")
+            return "break"
 
-    # --------------------------------------------------------------- typing speed
+        # Insert both opening and closing bracket
+        closing = self.BRACKET_PAIRS[char]
+        text.insert(insert, char + closing)
+        text.mark_set("insert", f"{insert}+1c")
+        return "break"
+
+    def _wrap_selection_with_brackets(self, opening):
+        """Wrap current selection with bracket pair."""
+        text = self.text
+        closing = self.BRACKET_PAIRS[opening]
+        sel_start = text.index("sel.first")
+        sel_end = text.index("sel.last")
+        selected = text.get(sel_start, sel_end)
+        text.delete(sel_start, sel_end)
+        text.insert(sel_start, opening + selected + closing)
+        # Restore selection around the wrapped content
+        text.tag_remove("sel", "1.0", "end")
+        text.tag_add("sel", sel_start, f"{sel_start}+{len(opening)+len(selected)+len(closing)}c")
+        text.mark_set("insert", sel_end)
+        return "break"
+
     def _on_key_press(self, event=None):
         if event is None:
             return None
+
+        # Handle multi-cursor typing
+        if self._multi_cursor_active and event.char and len(event.char) == 1 and event.char.isprintable():
+            return self._multi_cursor_insert(event.char)
+
+        # Handle multi-cursor backspace/delete
+        if self._multi_cursor_active and event.keysym in ("BackSpace", "Delete"):
+            return self._multi_cursor_delete(event.keysym == "BackSpace")
+
         char = event.char or ""
         if len(char) == 1 and char.isprintable():
             delta = 1
@@ -302,6 +473,116 @@ class EditorTab:
         if self.app.active_tab is self:
             self.app.update_statusbar()
         return None
+
+    # --------------------------------------------------------------- content
+    def content(self):
+        return self.text.get("1.0", "end-1c")
+
+    def refresh_dirty(self):
+        if self._saved_snapshot is None:
+            self.dirty = True
+        else:
+            self.dirty = self.content() != self._saved_snapshot
+        return self.dirty
+
+    def mark_clean(self, path=None):
+        self._saved_snapshot = self.content()
+        self.dirty = False
+        if path:
+            self.path = path
+            self.label = Path(path).name
+            self.language = detect_language(self.path, self.content())
+            self.file_icon = get_file_icon(self.language)
+            self._schedule_highlight()
+
+    def clear_find_tags(self):
+        self.text.tag_remove("find_match", "1.0", "end")
+
+    # --------------------------------------------------------------- typing speed
+    def _on_key_press(self, event=None):
+        if event is None:
+            return None
+
+        # Handle multi-cursor typing
+        if self._multi_cursor_active and event.char and len(event.char) == 1 and event.char.isprintable():
+            return self._multi_cursor_insert(event.char)
+
+        # Handle multi-cursor backspace/delete
+        if self._multi_cursor_active and event.keysym in ("BackSpace", "Delete"):
+            return self._multi_cursor_delete(event.keysym == "BackSpace")
+
+        char = event.char or ""
+        if len(char) == 1 and char.isprintable():
+            delta = 1
+        elif event.keysym in ("BackSpace", "Delete"):
+            delta = -1
+        else:
+            return None
+        now = time.monotonic()
+        self._typing_events.append((now, delta))
+        if self._last_type_time is not None:
+            gap = min(max(now - self._last_type_time, 0.0), TYPING_WINDOW_SECONDS)
+            self._session_active += gap
+        self._last_type_time = now
+        self._session_keys += 1
+        self._session_net = max(0, self._session_net + delta)
+        self._prune_typing(now)
+        self._schedule_wpm_refresh()
+        if self.app.active_tab is self:
+            self.app.update_statusbar()
+        return None
+
+    def _multi_cursor_insert(self, char):
+        """Insert char at all cursor positions."""
+        text = self.text
+        # Get cursor positions as indices we can compare
+        cursor_positions = [(text.index(idx), idx) for idx in self.cursors]
+        # Sort by position (descending) so inserting at later positions first
+        cursor_positions.sort(key=lambda x: x[0], reverse=True)
+
+        new_cursors = []
+        for pos, idx in cursor_positions:
+            text.insert(pos, char)
+            # Move cursor after inserted char
+            new_idx = text.index(f"{pos}+1c")
+            new_cursors.append(new_idx)
+
+        self.cursors = sorted(new_cursors, key=lambda x: text.index(x))
+        self._update_multi_cursor_display()
+        # Update main insert mark to last cursor
+        if self.cursors:
+            text.mark_set("insert", self.cursors[-1])
+            text.see(self.cursors[-1])
+        return "break"
+
+    def _multi_cursor_delete(self, is_backspace):
+        """Delete at all cursor positions (backspace or delete)."""
+        text = self.text
+        cursor_positions = [(text.index(idx), idx) for idx in self.cursors]
+        cursor_positions.sort(key=lambda x: x[0], reverse=True)
+
+        new_cursors = []
+        for pos, idx in cursor_positions:
+            line, col = pos.split(".")
+            line, col = int(line), int(col)
+            if is_backspace:
+                if col == 0 and line > 1:
+                    text.delete(f"{line-1}.end", pos)
+                    new_idx = f"{line-1}.end"
+                else:
+                    text.delete(f"{pos}-1c", pos)
+                    new_idx = text.index(f"{pos}-1c")
+            else:
+                text.delete(pos, f"{pos}+1c")
+                new_idx = pos
+            new_cursors.append(new_idx)
+
+        self.cursors = sorted(new_cursors, key=lambda x: text.index(x))
+        self._update_multi_cursor_display()
+        if self.cursors:
+            text.mark_set("insert", self.cursors[-1])
+            text.see(self.cursors[-1])
+        return "break"
 
     def _prune_typing(self, now=None):
         now = time.monotonic() if now is None else now
@@ -588,10 +869,13 @@ class EditorTab:
             "find_match", background=colors["match_bg"], foreground=colors["text_fg"]
         )
         self.text.tag_configure("dimmed", foreground=colors["muted"])
+        self.text.tag_configure("bracket_match", background=colors.get("match_bg", "#3A3D41"))
+        self._configure_syntax_tags(colors)
         self.gutter.configure(bg=colors["gutter_bg"])
         self.vscroll.set_colors(colors, bg=colors["text_bg"])
         self.hscroll.set_colors(colors, bg=colors["text_bg"])
         self.caret.set_colors(colors)
+        self._schedule_highlight()
         self.redraw_gutter()
 
     def apply_font(self, font_tuple):
@@ -615,6 +899,111 @@ class EditorTab:
         else:
             self.caret.hide()
 
+    # -------------------------------------------------------- syntax highlighting
+    def _configure_syntax_tags(self, colors):
+        """Create/update text tags for syntax highlighting."""
+        tag_colors = {
+            "keyword": colors.get("keyword", colors["accent"]),
+            "function": colors.get("function", "#DCDCAA"),
+            "string": colors.get("string", "#CE9178"),
+            "number": colors.get("number", "#B5CEA8"),
+            "comment": colors.get("comment", colors["muted"]),
+            "type": colors.get("type", "#4EC9B0"),
+            "operator": colors.get("operator", colors["fg"]),
+            "constant": colors.get("constant", "#569CD6"),
+            "variable": colors.get("variable", "#9CDCFE"),
+            "tag": colors.get("tag", "#569CD6"),
+            "attribute": colors.get("attribute", "#9CDCFE"),
+            "regex": colors.get("regex", "#D16969"),
+            "escape": colors.get("escape", "#D7BA7D"),
+        }
+        for tag, color in tag_colors.items():
+            self.text.tag_configure(tag, foreground=color)
+
+    def _schedule_highlight(self):
+        """Debounced syntax highlight."""
+        if self._highlight_after is not None:
+            try:
+                self.frame.after_cancel(self._highlight_after)
+            except tk.TclError:
+                pass
+        self._highlight_after = self.frame.after(150, self._do_highlight)
+
+    def _do_highlight(self):
+        """Run syntax highlighting on visible lines + a buffer."""
+        if not self.frame.winfo_exists():
+            return
+        self._highlight_after = None
+        try:
+            first = int(self.text.index("@0,0").split(".")[0])
+            last = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
+        except (tk.TclError, ValueError):
+            first, last = 1, int(self.text.index("end-1c").split(".")[0])
+
+        # Expand range slightly for context
+        first = max(1, first - 10)
+        last = min(int(self.text.index("end-1c").split(".")[0]), last + 10)
+
+        content = self.text.get(f"{first}.0", f"{last + 1}.0")
+        rules = get_rules(self.language)
+        if not rules:
+            return
+
+        # Remove existing syntax tags in range (except selection/find/currentline)
+        for tag in ["keyword", "function", "string", "number", "comment", "type",
+                    "operator", "constant", "variable", "tag", "attribute", "regex", "escape"]:
+            self.text.tag_remove(tag, f"{first}.0", f"{last + 1}.0")
+
+        # Apply rules
+        for rule in sorted(rules, key=lambda r: r.priority):
+            for match in rule.pattern.finditer(content):
+                start, end = match.span()
+                # If rule has capture group, use group 1 for function names
+                if rule.pattern.groups >= 1 and rule.tag == "function":
+                    for i in range(1, rule.pattern.groups + 1):
+                        g_start, g_end = match.span(i)
+                        if g_start >= 0:
+                            s = self.text.index(f"{first}.0+{start + g_start}c")
+                            e = self.text.index(f"{first}.0+{start + g_end}c")
+                            self.text.tag_add(rule.tag, s, e)
+                else:
+                    s = self.text.index(f"{first}.0+{start}c")
+                    e = self.text.index(f"{first}.0+{end}c")
+                    self.text.tag_add(rule.tag, s, e)
+
+        # Ensure syntax tags stay under selection/find/currentline
+        self.text.tag_lower("keyword")
+        self.text.tag_lower("function")
+        self.text.tag_lower("string")
+        self.text.tag_lower("number")
+        self.text.tag_lower("comment")
+        self.text.tag_lower("type")
+        self.text.tag_lower("operator")
+        self.text.tag_lower("constant")
+        self.text.tag_lower("variable")
+        self.text.tag_lower("tag")
+        self.text.tag_lower("attribute")
+        self.text.tag_lower("regex")
+        self.text.tag_lower("escape")
+
+    def _on_modified(self, event=None):
+        if self.text.edit_modified():
+            self.text.edit_modified(False)
+            before = self.dirty
+            self.refresh_dirty()
+            self.caret.target_changed()
+            self.redraw_gutter()
+            self._schedule_gutter_redraw()
+            self._schedule_highlight()
+            if not self._restoring:
+                self._schedule_history_capture()
+                self.app.request_state_save()
+            if before != self.dirty:
+                self.app.on_tab_modified(self)
+            else:
+                self.app.update_statusbar()
+                self.app.update_bookmark_cursor(self)
+
     def activate(self):
         self.caret.activate()
 
@@ -625,16 +1014,22 @@ class EditorTab:
         self.deactivate()
         if self._cursor_after is not None:
             try:
-                self.after_cancel(self._cursor_after)
+                self.frame.after_cancel(self._cursor_after)
             except tk.TclError:
                 pass
             self._cursor_after = None
         if self._scroll_after is not None:
             try:
-                self.after_cancel(self._scroll_after)
+                self.frame.after_cancel(self._scroll_after)
             except tk.TclError:
                 pass
             self._scroll_after = None
+        if self._highlight_after is not None:
+            try:
+                self.frame.after_cancel(self._highlight_after)
+            except tk.TclError:
+                pass
+            self._highlight_after = None
 
     def redraw_gutter(self):
         if not self.gutter.winfo_exists():
@@ -689,6 +1084,7 @@ class EditorTab:
             "line": line,
             "column": col,
             "scroll_top": round(float(self.text.yview()[0]), 4),
+            "zoom_level": self.zoom_level,
         }
 
     # --------------------------------------------------------------- teardown
@@ -723,6 +1119,11 @@ class EditorTab:
                 self.app.update_bookmark_cursor(self)
 
     def _on_cursor_change(self, event=None):
+        # Clear multi-cursor on normal click (without Alt)
+        if event and event.type == tk.EventType.ButtonRelease:
+            if not (event.state & 0x8):  # Alt key not pressed
+                if self._multi_cursor_active:
+                    self._clear_multi_cursor()
         line, _ = self.cursor()
         self.text.tag_remove("currentline", "1.0", "end")
         self.text.tag_add("currentline", f"{line}.0", f"{line + 1}.0")
@@ -732,8 +1133,83 @@ class EditorTab:
             self.text.tag_lower("currentline")
         self.text.tag_raise("sel")
         self.text.tag_raise("find_match")
+        self._highlight_matching_bracket()
         self.caret.target_changed()
         self.center_current_line()
         self._schedule_gutter_redraw()
         self.app.update_statusbar()
         self.app.update_bookmark_cursor(self)
+
+    def _highlight_matching_bracket(self):
+        """Highlight the matching bracket when cursor is next to one."""
+        text = self.text
+        text.tag_remove("bracket_match", "1.0", "end")
+        insert = text.index("insert")
+        line, col = insert.split(".")
+        col = int(col)
+
+        # Check char before cursor
+        if col > 0:
+            before = text.get(f"{line}.{col-1}", insert)
+            if before in self.BRACKET_PAIRS:
+                match = self._find_matching_bracket(before, insert, forward=True)
+                if match:
+                    text.tag_add("bracket_match", match, f"{match}+1c")
+                    text.tag_configure("bracket_match", background=self.app.colors.get("match_bg", "#3A3D41"))
+                    return
+            if before in self.BRACKET_PAIRS.values():
+                match = self._find_matching_bracket(before, insert, forward=False)
+                if match:
+                    text.tag_add("bracket_match", match, f"{match}+1c")
+                    text.tag_configure("bracket_match", background=self.app.colors.get("match_bg", "#3A3D41"))
+                    return
+
+        # Check char at cursor
+        at_cursor = text.get(insert, f"{insert}+1c")
+        if at_cursor in self.BRACKET_PAIRS:
+            match = self._find_matching_bracket(at_cursor, insert, forward=True)
+            if match:
+                text.tag_add("bracket_match", match, f"{match}+1c")
+                text.tag_configure("bracket_match", background=self.app.colors.get("match_bg", "#3A3D41"))
+        elif at_cursor in self.BRACKET_PAIRS.values():
+            match = self._find_matching_bracket(at_cursor, insert, forward=False)
+            if match:
+                text.tag_add("bracket_match", match, f"{match}+1c")
+                text.tag_configure("bracket_match", background=self.app.colors.get("match_bg", "#3A3D41"))
+
+    def _find_matching_bracket(self, bracket, start_index, forward=True):
+        """Find matching bracket position."""
+        text = self.text
+        pairs = {v: k for k, v in self.BRACKET_PAIRS.items()}
+        pairs.update(self.BRACKET_PAIRS)
+
+        if bracket not in pairs:
+            return None
+
+        target = pairs[bracket]
+        is_opening = bracket in self.BRACKET_PAIRS
+        depth = 1
+
+        content = text.get("1.0", "end")
+        start_offset = text.count("1.0", start_index, "chars")[0]
+
+        if forward:
+            search_range = content[start_offset + 1:]
+            for i, ch in enumerate(search_range):
+                if ch == bracket:
+                    depth += 1
+                elif ch == target:
+                    depth -= 1
+                    if depth == 0:
+                        return text.index(f"1.0+{start_offset + 1 + i}c")
+        else:
+            search_range = content[:start_offset]
+            for i in range(len(search_range) - 1, -1, -1):
+                ch = search_range[i]
+                if ch == target:
+                    depth += 1
+                elif ch == bracket:
+                    depth -= 1
+                    if depth == 0:
+                        return text.index(f"1.0+{i}c")
+        return None

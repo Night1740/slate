@@ -10,6 +10,8 @@ from .bookmarks import BookmarkSidebar
 from .dialogs import FindReplaceDialog, FontDialog, SettingsDialog
 from .editor import EditorTab
 from .search import SearchPanel
+from .command_palette import CommandPalette
+from .file_explorer import FileExplorer
 from .state import load_state, save_state
 from .timemachine import TimeMachineDialog
 from .theme import apply_theme
@@ -39,11 +41,15 @@ class SlateApp:
         self.tm_dialog = None
         self.font_dialog = None
         self.settings_dialog = None
+        self.command_palette = None
         self.sidebar_visible = bool(self.state.get("show_sidebar", True))
+        self.explorer_visible = bool(self.state.get("show_explorer", True))
 
         self.wrap_var = tk.BooleanVar(value=bool(self.state["word_wrap"]))
         self.status_var = tk.BooleanVar(value=bool(self.state["show_statusbar"]))
         self.sidebar_var = tk.BooleanVar(value=self.sidebar_visible)
+        self.explorer_var = tk.BooleanVar(value=self.explorer_visible)
+        self.auto_save_var = tk.BooleanVar(value=bool(self.state.get("auto_save", True)))
         self.theme_var = tk.BooleanVar(value=self.state["theme"] == "dark")
         self.typewriter_var = tk.BooleanVar(
             value=bool(self.state.get("typewriter_mode", False))
@@ -80,15 +86,26 @@ class SlateApp:
         self.status_right = ttk.Label(self.statusbar, style="Status.TLabel")
         self.status_right.pack(side="right")
 
-        # Grid container instead of ttk.PanedWindow: its clam sash grip
-        # draws a stray pill in the divider (and the sash wastes 6px).
-        # We use a plain draggable divider strip instead.
+        # Grid container with three panes: Explorer | Editor | Sidebar
         self.paned = tk.Frame(self.root, bg=self.colors["app_bg"])
         self.paned.pack(fill="both", expand=True)
-        self.paned.columnconfigure(0, weight=1)
-        self.paned.columnconfigure(2, minsize=0)
+        self.paned.columnconfigure(2, weight=1)  # editor expands
+        self.paned.columnconfigure(4, minsize=0)  # sidebar
         self.paned.rowconfigure(0, weight=1)
 
+        # ---- LEFT: File Explorer ----
+        self.explorer_host = tk.Frame(self.paned, bg=self.colors["sidebar_bg"], width=280)
+        self.explorer_host.pack_propagate(False)
+        self.explorer = FileExplorer(self, self.explorer_host)
+        self.explorer_visible = bool(self.state.get("show_explorer", True))
+
+        self.explorer_divider = tk.Frame(
+            self.paned, bg=self.colors["border"], width=6,
+            cursor="sb_h_double_arrow",
+        )
+        self.explorer_divider.bind("<B1-Motion>", self._on_explorer_divider_drag)
+
+        # ---- MIDDLE: Editor ----
         left = ttk.Frame(self.paned)
         self.tabbar = tk.Frame(left, bg=self.colors["panel_bg"], height=40)
         self.tabbar.pack(fill="x", side="top")
@@ -106,8 +123,7 @@ class SlateApp:
         self.editor_area.pack(fill="both", expand=True)
         self._build_nav_actions()
 
-        # One host holds both sidebar views; the paned window only ever sees
-        # this single frame, so toggling the sidebar stays simple.
+        # ---- RIGHT: Sidebar (Bookmarks/Search) ----
         self.sidebar_host = tk.Frame(self.paned, bg=self.colors["sidebar_bg"])
         self._build_sidebar_switcher()
 
@@ -116,18 +132,30 @@ class SlateApp:
         self.sidebar_view = self.state.get("sidebar_view", "bookmarks")
         self._sync_sidebar_view()
 
-        left.grid(row=0, column=0, sticky="nsew")
-        self.pane_divider = tk.Frame(
+        self.sidebar_divider = tk.Frame(
             self.paned, bg=self.colors["border"], width=6,
             cursor="sb_h_double_arrow",
         )
-        self.pane_divider.bind("<B1-Motion>", self._on_divider_drag)
+        self.sidebar_divider.bind("<B1-Motion>", self._on_divider_drag)
+
+        # Grid layout
+        col = 0
+        if self.explorer_visible:
+            self.explorer_host.grid(row=0, column=col, sticky="nsew")
+            col += 1
+            self.explorer_divider.grid(row=0, column=col, sticky="ns")
+            col += 1
+
+        left.grid(row=0, column=col, sticky="nsew")
+        col += 1
+
         if self.sidebar_visible:
+            self.sidebar_divider.grid(row=0, column=col, sticky="ns")
+            col += 1
             self.paned.columnconfigure(
-                2, minsize=int(self.state.get("sidebar_width", 300))
+                col, minsize=int(self.state.get("sidebar_width", 300))
             )
-            self.pane_divider.grid(row=0, column=1, sticky="ns")
-            self.sidebar_host.grid(row=0, column=2, sticky="nsew")
+            self.sidebar_host.grid(row=0, column=col, sticky="nsew")
 
         self.refresh_tabbar()
         self.update_statusbar()
@@ -274,17 +302,22 @@ class SlateApp:
             return [
                 check("Status Bar", "", self.status_var, self.toggle_statusbar, preset=True),
                 check("Bookmark Sidebar", "Ctrl+B", self.sidebar_var, self.toggle_sidebar),
+                check("File Explorer", "Ctrl+Shift+E", self.explorer_var, self.toggle_explorer, preset=True),
                 check("Typewriter Focus Mode", "Ctrl+Shift+T", self.typewriter_var, self.toggle_typewriter),
                 check("Live Tail (follow this file)", "", self.live_tail_var, self.toggle_live_tail),
                 check("Show Typing Speed", "", self.typing_speed_var, self.toggle_typing_speed, preset=True),
                 sep,
                 check("Dark Mode", "Ctrl+Shift+D", self.theme_var, self.toggle_theme),
                 sep,
+                check("Auto Save", "", self.auto_save_var, self.toggle_auto_save, preset=True),
+                sep,
+                cmd("Command Palette...", "Ctrl+Shift+P", self.show_command_palette),
                 cmd("Settings...", "", self.show_settings),
             ]
         if kind == "bookmarks":
             return [
                 cmd("Bookmark current file", "Ctrl+D", lambda: self.sidebar.add_current()),
+                cmd("Add to Reel", "", self.add_to_reel),
                 cmd("Toggle List / Reel", "", self.toggle_bookmark_mode),
                 cmd("Add group", "", lambda: self.sidebar.add_group()),
             ]
@@ -333,6 +366,15 @@ class SlateApp:
             self.toggle_sidebar()
         self.set_sidebar_view("search")
 
+    def add_to_reel(self):
+        """Add current file to bookmarks and switch to Reel view."""
+        self.sidebar.add_current()
+        if self.sidebar.mode != "reel":
+            self.sidebar.set_mode("reel")
+        if not self.sidebar_visible:
+            self.toggle_sidebar()
+        self.set_sidebar_view("bookmarks")
+
     def _build_nav_actions(self):
         """Dropdown menus (left) and quick actions (right) in the command bar."""
         self.menu_actions = tk.Frame(self.commandbar, bg=self.colors["panel_bg"])
@@ -368,6 +410,7 @@ class SlateApp:
 
         btn("Find", lambda: self.show_find(False))
         btn("Search", self.show_search)
+        btn("Reel", self.add_to_reel)
         btn("★", lambda: self.sidebar.add_current(), kind="icon", width=26, font_size=12)
         btn("Side", self.toggle_sidebar)
         btn("List/Reel", self.toggle_bookmark_mode)
@@ -400,6 +443,10 @@ class SlateApp:
         r.bind("<Control-Shift-D>", lambda e: self.toggle_theme())
         r.bind("<Control-Shift-T>", lambda e: self.toggle_typewriter())
         r.bind("<Control-Alt-z>", lambda e: self.show_time_machine())
+        r.bind("<Control-Shift-p>", lambda e: self.show_command_palette())
+        r.bind("<Control-Shift-P>", lambda e: self.show_command_palette())
+        r.bind("<Control-Shift-e>", lambda e: self.toggle_explorer())
+        r.bind("<Control-Shift-E>", lambda e: self.toggle_explorer())
 
     # --------------------------------------------------------------- tabs
     def refresh_tabbar(self, animate_id=None):
@@ -408,7 +455,8 @@ class SlateApp:
                 child.destroy()
         for tab in self.tabs:
             frame = tk.Frame(self.tabbar, bg=self.colors["panel_bg"])
-            text = ("● " if tab.dirty else "") + tab.label
+            icon = getattr(tab, "file_icon", "")
+            text = ("● " if tab.dirty else "") + (f"{icon} " if icon else "") + tab.label
             if self.sidebar.is_bookmarked(tab):
                 text += " ★"
             btn = self.make_button(
@@ -467,6 +515,7 @@ class SlateApp:
         select=True,
         tab_id=None,
         scroll_top=None,
+        zoom_level=0,
     ):
         tab = EditorTab(
             self,
@@ -480,6 +529,7 @@ class SlateApp:
             line=line,
             column=column,
             scroll_top=scroll_top,
+            zoom_level=zoom_level,
         )
         self.tabs.append(tab)
         if select:
@@ -507,6 +557,9 @@ class SlateApp:
                 self.sidebar.update_active_highlight()
             except Exception:
                 pass
+        # Apply per-tab zoom
+        if self.state.get("zoom_per_tab", True):
+            tab.apply_font(self._font_tuple_for_tab(tab))
         tab.text.focus_set()
 
     def close_tab(self, tab=None):
@@ -734,6 +787,11 @@ class SlateApp:
     def show_settings(self):
         self.settings_dialog = SettingsDialog(self)
 
+    def show_command_palette(self):
+        if self.command_palette is None:
+            self.command_palette = CommandPalette(self)
+        self.command_palette.show()
+
     def apply_settings(self):
         """Re-apply motion settings to every open editor and the sidebar."""
         for tab in self.tabs:
@@ -774,13 +832,37 @@ class SlateApp:
         self.request_state_save()
 
     def zoom(self, delta):
-        f = self.state["font"]
-        size = min(36, max(6, int(f["size"]) + delta))
-        self.set_font(f["family"], size, f.get("bold"), f.get("italic"))
+        tab = self.active_tab
+        if tab is None:
+            return
+        if self.state.get("zoom_per_tab", True):
+            tab.zoom_level = min(10, max(-10, tab.zoom_level + delta))
+            tab.apply_font(self._font_tuple_for_tab(tab))
+        else:
+            f = self.state["font"]
+            size = min(36, max(6, int(f["size"]) + delta))
+            self.set_font(f["family"], size, f.get("bold"), f.get("italic"))
 
     def reset_zoom(self):
+        tab = self.active_tab
+        if tab is None:
+            return
+        if self.state.get("zoom_per_tab", True):
+            tab.zoom_level = 0
+            tab.apply_font(self._font_tuple_for_tab(tab))
+        else:
+            f = self.state["font"]
+            self.set_font(f["family"], 11, f.get("bold"), f.get("italic"))
+
+    def _font_tuple_for_tab(self, tab):
         f = self.state["font"]
-        self.set_font(f["family"], 11, f.get("bold"), f.get("italic"))
+        size = min(36, max(6, int(f["size"]) + tab.zoom_level))
+        styles = []
+        if f.get("bold"):
+            styles.append("bold")
+        if f.get("italic"):
+            styles.append("italic")
+        return (f["family"], size, *styles)
 
     def toggle_theme(self):
         self.state["theme"] = "light" if self.state["theme"] == "dark" else "dark"
@@ -791,7 +873,10 @@ class SlateApp:
         # so every surface adopts the new palette consistently.
         self.commandbar.configure(bg=self.colors["panel_bg"])
         self.command_border.configure(bg=self.colors["border"])
-        self.pane_divider.configure(bg=self.colors["border"])
+        if self.explorer_visible:
+            self.explorer_divider.configure(bg=self.colors["border"])
+        if self.sidebar_visible:
+            self.sidebar_divider.configure(bg=self.colors["border"])
         self.menu_actions.configure(bg=self.colors["panel_bg"])
         self._build_command_menus()
         for attr in ("find_dialog", "settings_dialog", "font_dialog", "tm_dialog"):
@@ -848,28 +933,64 @@ class SlateApp:
             self.statusbar.pack_forget()
         self.request_state_save()
 
+    def _on_explorer_divider_drag(self, event):
+        if not self.explorer_visible:
+            return "break"
+        left = self.root.winfo_rootx()
+        desired = max(180, min(400, event.x_root - left))
+        self.paned.columnconfigure(0, minsize=desired)
+        self.state["explorer_width"] = desired
+        self.request_state_save()
+        return "break"
+
     def _on_divider_drag(self, event):
         if not self.sidebar_visible:
             return "break"
         right = self.root.winfo_rootx() + self.root.winfo_width()
         desired = max(200, min(640, right - event.x_root))
-        self.paned.columnconfigure(2, minsize=desired)
+        # Find sidebar column index
+        sidebar_col = 4 if self.explorer_visible else 2
+        self.paned.columnconfigure(sidebar_col, minsize=desired)
         self.state["sidebar_width"] = desired
         self.request_state_save()
         return "break"
 
-    def toggle_sidebar(self):
-        if self.sidebar_visible:
-            self.pane_divider.grid_remove()
-            self.sidebar_host.grid_remove()
-            self.paned.columnconfigure(2, minsize=0)
-            self.sidebar_visible = False
+    def toggle_explorer(self):
+        if self.explorer_visible:
+            self.explorer_divider.grid_remove()
+            self.explorer_host.grid_remove()
+            self.paned.columnconfigure(0, minsize=0)
+            self.explorer_visible = False
         else:
             self.paned.columnconfigure(
-                2, minsize=int(self.state.get("sidebar_width", 300))
+                0, minsize=int(self.state.get("explorer_width", 280))
             )
-            self.pane_divider.grid(row=0, column=1, sticky="ns")
-            self.sidebar_host.grid(row=0, column=2, sticky="nsew")
+            self.explorer_host.grid(row=0, column=0, sticky="nsew")
+            self.explorer_divider.grid(row=0, column=1, sticky="ns")
+            self.explorer_visible = True
+        self.state["show_explorer"] = self.explorer_visible
+        self.explorer_var.set(self.explorer_visible)
+        self.request_state_save()
+
+    def toggle_auto_save(self):
+        self.state["auto_save"] = bool(self.auto_save_var.get())
+        self._schedule_auto_save()
+        self.request_state_save()
+
+    def toggle_sidebar(self):
+        if self.sidebar_visible:
+            self.sidebar_divider.grid_remove()
+            self.sidebar_host.grid_remove()
+            sidebar_col = 4 if self.explorer_visible else 2
+            self.paned.columnconfigure(sidebar_col, minsize=0)
+            self.sidebar_visible = False
+        else:
+            sidebar_col = 4 if self.explorer_visible else 2
+            self.paned.columnconfigure(
+                sidebar_col, minsize=int(self.state.get("sidebar_width", 300))
+            )
+            self.sidebar_divider.grid(row=0, column=3 if self.explorer_visible else 1, sticky="ns")
+            self.sidebar_host.grid(row=0, column=sidebar_col, sticky="nsew")
             self.sidebar_visible = True
         self.state["show_sidebar"] = self.sidebar_visible
         self.sidebar_var.set(self.sidebar_visible)
@@ -1003,6 +1124,27 @@ class SlateApp:
 
     def _schedule_save(self):
         self._save_after = self.root.after(5000, self._periodic_save)
+        self._schedule_auto_save()
+
+    def _schedule_auto_save(self):
+        if hasattr(self, "_auto_save_after") and self._auto_save_after:
+            try:
+                self.root.after_cancel(self._auto_save_after)
+            except tk.TclError:
+                pass
+        if self.state.get("auto_save", True):
+            interval = int(self.state.get("auto_save_interval", 5)) * 1000
+            self._auto_save_after = self.root.after(interval, self._auto_save_dirty_tabs)
+
+    def _auto_save_dirty_tabs(self):
+        """Auto-save dirty tabs to disk."""
+        for tab in self.tabs:
+            if tab.dirty and tab.path:
+                try:
+                    self.save_tab(tab)
+                except Exception:
+                    pass
+        self._schedule_auto_save()
 
     def _periodic_save(self):
         self._capture_state()
@@ -1043,6 +1185,7 @@ class SlateApp:
                     line=data.get("line", 1),
                     column=data.get("column", 0),
                     scroll_top=data.get("scroll_top"),
+                    zoom_level=data.get("zoom_level", 0),
                     select=False,
                 )
             active = int(self.state["session"].get("active", 0))

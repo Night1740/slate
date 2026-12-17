@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "theme": "dark",
+  "word_wrap": true,
+  "show_statusbar": true,
+  "show_sidebar": true,
+  "bookmark_mode": "list",
+  "sidebar_view": "bookmarks",
+  "search_scope": "open",
+  "search_folder": "",
+  "sidebar_width": 300,
+  "font": {
+    "family": "Consolas",
+    "size": 11,
+    "bold": false,
+    "italic": false
+  },
+  "cursor_smooth_caret": true,
+  "cursor_blinking": "smooth",
+  "editor_smooth_scrolling": true,
+  "list_smooth_scrolling": true,
+  "typewriter_mode": false,
+  "show_typing_speed": true,
+  "ui_motion": true,
+  "animation_speed": 1.0,
+  "auto_save": true,
+  "auto_save_interval": 5,
+  "zoom_per_tab": true,
+  "groups": [
+    {
+      "id": "work",
+      "name": "Work",
+      "color": "#4F8EF7"
+    },
+    {
+      "id": "personal",
+      "name": "Personal",
+      "color": "#33C47A"
+    },
+    {
+      "id": "today",
+      "name": "Today",
+      "color": "#F2A93B"
+    }
+  ],
+  "active_group_id": "work",
+  "bookmarks": [],
+  "reel_group_id": "__all__",
+  "session": {
+    "tabs": [
+      {
+        "id": "c2354e0fe763",
+        "path": null,
+        "label": "Untitled",
+        "content": "",
+        "encoding": "utf-8",
+        "line_ending": "crlf",
+        "dirty": false,
+        "line": 1,
+        "column": 0,
+        "scroll_top": 0.0,
+        "zoom_level": 0
+      },
+      {
+        "id": "89a282de2d1b",
+        "path": null,
+        "label": "Untitled",
+        "content": "",
+        "encoding": "utf-8",
+        "line_ending": "crlf",
+        "dirty": false,
+        "line": 1,
+        "column": 0,
+        "scroll_top": 0.0,
+        "zoom_level": 0
+      }
+    ],
+    "active": 1
+  }
+}
