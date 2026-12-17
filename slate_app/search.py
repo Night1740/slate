@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from .widgets import ScrollFrame
+from .widgets import ScrollFrame, animate_bg, mix
 
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".markdown", ".log", ".json", ".jsonl", ".csv", ".tsv",
@@ -53,8 +53,13 @@ class SearchPanel:
             child.destroy()
         c = self.app.colors
 
+        tk.Label(
+            self.frame, text="SEARCH", bg=c["sidebar_bg"], fg=c["muted"],
+            font=("Segoe UI", 8, "bold"), anchor="w",
+        ).pack(fill="x", padx=10, pady=(10, 4))
+
         head = tk.Frame(self.frame, bg=c["sidebar_bg"])
-        head.pack(fill="x", padx=10, pady=(10, 6))
+        head.pack(fill="x", padx=10, pady=(0, 6))
         self.scope_buttons = {}
         for text, scope in (("Open files", "open"), ("Folder", "folder")):
             btn = self.app.make_button(
@@ -102,9 +107,18 @@ class SearchPanel:
         )
         self.cancel_btn.pack(side="left")
 
-        ttk.Checkbutton(
-            self.frame, text="Match case", variable=self.case_var
-        ).pack(anchor="w", padx=10, pady=(0, 4))
+        case_row = tk.Frame(self.frame, bg=c["sidebar_bg"])
+        case_row.pack(anchor="w", padx=10, pady=(0, 4))
+        self.case_btn = self.app.make_button(
+            case_row, "Aa", kind="ghost", width=30, height=22, radius=6,
+            parent_bg=c["sidebar_bg"], command=self._toggle_case,
+        )
+        self.case_btn.pack(side="left")
+        self.case_btn.set_selected(bool(self.case_var.get()))
+        tk.Label(
+            case_row, text="Match case", bg=c["sidebar_bg"], fg=c["muted"],
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=(6, 0))
 
         tk.Label(
             self.frame, textvariable=self.count_var, bg=c["sidebar_bg"],
@@ -122,6 +136,11 @@ class SearchPanel:
         self.results_scroll.pack(fill="both", expand=True)
         self.results_inner = self.results_scroll.inner
         self._sync_scope()
+
+    def _toggle_case(self):
+        self.case_var.set(not self.case_var.get())
+        if hasattr(self, "case_btn"):
+            self.case_btn.set_selected(bool(self.case_var.get()))
 
     def refresh_theme(self):
         query = self.query_var.get()
@@ -375,16 +394,23 @@ class SearchPanel:
             key = result.get("path") or result.get("tab_id")
             groups.setdefault(key, []).append(result)
 
+        flat_index = 0
         for key, items in groups.items():
             name = items[0].get("label") or "Untitled"
             group = tk.Frame(self.results_inner, bg=c["sidebar_bg"])
-            group.pack(fill="x", padx=6, pady=(6, 0))
+            group.pack(fill="x", pady=(8, 0))
+            head = tk.Frame(group, bg=c["sidebar_bg"])
+            head.pack(fill="x", padx=10)
             tk.Label(
-                group,
-                text=f"{name}  ({len(items)})",
-                bg=c["sidebar_bg"], fg=c["accent"],
+                head, text=name,
+                bg=c["sidebar_bg"], fg=c["fg"],
                 font=("Segoe UI", 9, "bold"), anchor="w",
-            ).pack(fill="x", pady=(0, 2))
+            ).pack(side="left")
+            tk.Label(
+                head, text=str(len(items)),
+                bg=c.get("selected_bg", c["sidebar_bg"]), fg=c["muted"],
+                font=("Segoe UI", 8), padx=5,
+            ).pack(side="left", padx=(6, 0))
             if items[0].get("path"):
                 short = items[0]["path"]
                 if len(short) > 42:
@@ -392,19 +418,21 @@ class SearchPanel:
                 tk.Label(
                     group, text=short, bg=c["sidebar_bg"], fg=c["muted"],
                     font=("Segoe UI", 7), anchor="w",
-                ).pack(fill="x")
+                ).pack(fill="x", padx=10)
             for item in items:
-                self._result_row(group, item)
+                self._result_row(group, item, flat_index)
+                flat_index += 1
         self.results_scroll._on_inner_configure()
 
-    def _result_row(self, parent, item):
+    def _result_row(self, parent, item, index=0):
         c = self.app.colors
-        row = tk.Frame(parent, bg=c["group_bg"], highlightbackground=c["border"],
-                       highlightthickness=1)
-        row.pack(fill="x", pady=1, padx=2)
+        base = c["sidebar_bg"]
+        hover = c.get("sidebar_hover", c.get("hover_bg", "#2A2D2E"))
+        row = tk.Frame(parent, bg=base)
+        row.pack(fill="x", pady=1, padx=4)
 
         line_no = tk.Label(
-            row, text=str(item["line"]), bg=c["group_bg"], fg=c["muted"],
+            row, text=str(item["line"]), bg=base, fg=c["muted"],
             font=("Consolas", 8), width=5, anchor="e",
         )
         line_no.pack(side="left", padx=(4, 5), pady=5)
@@ -422,28 +450,75 @@ class SearchPanel:
         if window_end < len(line_text):
             after = after + "…"
 
-        snippet = tk.Frame(row, bg=c["group_bg"])
+        snippet = tk.Frame(row, bg=base)
         snippet.pack(side="left", fill="x", expand=True, pady=4)
-        for text, color, bold in (
-            (before, c["fg"], False),
-            (match, c["accent"], True),
-            (after, c["fg"], False),
-        ):
+        match_tint = mix(c["accent"], base, 0.35)
+        match_lbl = None
+        plain = []
+        for text, is_match in ((before, False), (match, True), (after, False)):
             if not text:
                 continue
-            tk.Label(
-                snippet, text=text, bg=c["group_bg"], fg=color,
-                font=("Consolas", 8, "bold" if bold else "normal"),
+            lbl = tk.Label(
+                snippet, text=text,
+                bg=match_tint if is_match else base,
+                fg=c["fg"] if is_match else c["muted"],
+                font=("Consolas", 8, "bold" if is_match else "normal"),
                 anchor="w",
-            ).pack(side="left")
-
-        for widget in (row, line_no, snippet):
-            widget.bind(
-                "<Button-1>",
-                lambda e, r=item: self._jump(r),
             )
-        for child in snippet.winfo_children():
-            child.bind("<Button-1>", lambda e, r=item: self._jump(r))
+            lbl.pack(side="left")
+            if is_match:
+                match_lbl = lbl
+            else:
+                plain.append(lbl)
+
+        widgets = [row, line_no, snippet] + plain
+        if match_lbl is not None:
+            widgets.append(match_lbl)
+
+        def paint(color, tint):
+            targets = [(w, color) for w in widgets if w is not match_lbl]
+            if match_lbl is not None:
+                targets.append((match_lbl, tint))
+            for w, target in targets:
+                try:
+                    if self.app.state.get("ui_motion", True):
+                        animate_bg(w, w.cget("bg"), target, ms=120, steps=6)
+                    else:
+                        w.configure(bg=target)
+                except tk.TclError:
+                    pass
+
+        def enter(e):
+            if getattr(e, "detail", 0) == 1:
+                return
+            paint(hover, mix(c["accent"], hover, 0.35))
+
+        def leave(e):
+            if getattr(e, "detail", 0) == 1:
+                return
+            paint(base, match_tint)
+
+        for w in widgets:
+            w.bind("<Enter>", enter)
+            w.bind("<Leave>", leave)
+            w.bind("<Button-1>", lambda e, r=item: self._jump(r))
+
+        if self.app.state.get("ui_motion", True):
+            def fade():
+                for w in widgets:
+                    if w is match_lbl:
+                        continue
+                    try:
+                        animate_bg(w, mix(base, c["accent"], 0.2), base, ms=240, steps=7)
+                    except tk.TclError:
+                        pass
+                if match_lbl is not None:
+                    try:
+                        animate_bg(match_lbl, mix(match_tint, c["accent"], 0.35), match_tint, ms=240, steps=7)
+                    except tk.TclError:
+                        pass
+
+            row.after(min(index * 20, 300), fade)
 
     def _jump(self, result):
         app = self.app

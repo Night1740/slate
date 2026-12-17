@@ -13,7 +13,7 @@ from .search import SearchPanel
 from .state import load_state, save_state
 from .timemachine import TimeMachineDialog
 from .theme import apply_theme
-from .widgets import RoundedButton, cancel_all_widget_animations
+from .widgets import PopupMenu, RoundedButton, cancel_all_widget_animations
 
 FILE_TYPES = [
     ("Text documents", "*.txt"),
@@ -184,156 +184,116 @@ class SlateApp:
             self.menu_buttons[kind] = btn
 
     def _show_menu(self, kind, anchor):
-        c = self.colors
-        created = []
+        # Swallow the ButtonRelease half of an outside click that just
+        # closed this anchor's popup, so it doesn't instantly reopen.
+        if getattr(self, "_suppress_menu_anchor", None) is anchor:
+            self._suppress_menu_anchor = None
+            return
+        items = self._menu_items(kind)
+        if not items:
+            return
+        self._popup = PopupMenu(
+            anchor,
+            anchor.winfo_rootx(),
+            anchor.winfo_rooty() + anchor.winfo_height() + 2,
+            items,
+            self.colors,
+            animate=bool(self.state.get("ui_motion", True)),
+            anchor=anchor,
+            on_close=lambda reason="", a=anchor: self._on_popup_closed(reason, a),
+        )
 
-        def menu(parent=None):
-            m = tk.Menu(
-                parent or anchor,
-                tearoff=0,
-                bg=c["card_bg"],
-                fg=c["fg"],
-                activebackground=c["hover_bg"],
-                activeforeground=c["fg"],
-                relief="flat",
-                bd=1,
-                activeborderwidth=0,
-                font=("Segoe UI", 9),
-            )
-            created.append(m)
-            return m
+    def _on_popup_closed(self, reason, anchor):
+        self._suppress_menu_anchor = anchor if reason == "outside" else None
 
-        file_m = menu()
-        file_m.add_command(label="New\tCtrl+N", command=self.new_tab)
-        file_m.add_command(label="New Window", command=self._new_window)
-        file_m.add_command(label="Open...\tCtrl+O", command=self.open_file_dialog)
-        file_m.add_separator()
-        file_m.add_command(label="Save\tCtrl+S", command=self.save)
-        file_m.add_command(label="Save As...\tCtrl+Shift+S", command=self.save_as)
-        file_m.add_separator()
-        file_m.add_command(label="Close tab\tCtrl+W", command=self.close_tab)
-        file_m.add_command(label="Exit", command=self.on_exit)
+    def _menu_items(self, kind):
+        def check(label, shortcut, var, command, preset=False):
+            checked = bool(var.get())
+
+            def run(v=var, c=command, p=preset, was=checked):
+                if p:
+                    v.set(not was)
+                c()
+
+            return ("check", label, shortcut, checked, run)
+
+        cmd = lambda label, shortcut, func: ("command", label, shortcut, func)  # noqa: E731
+        sep = ("separator",)
+
         if kind == "file":
-            self._post_menu(file_m, anchor)
-            return
-
-        edit_m = menu()
-        edit_m.add_command(label="Undo\tCtrl+Z", command=self.edit_undo)
-        edit_m.add_command(label="Redo\tCtrl+Y", command=self.edit_redo)
-        edit_m.add_command(
-            label="Time Machine Undo...\tCtrl+Alt+Z", command=self.show_time_machine
-        )
-        edit_m.add_separator()
-        edit_m.add_command(label="Cut\tCtrl+X", command=lambda: self._event("<<Cut>>"))
-        edit_m.add_command(label="Copy\tCtrl+C", command=lambda: self._event("<<Copy>>"))
-        edit_m.add_command(label="Paste\tCtrl+V", command=lambda: self._event("<<Paste>>"))
-        edit_m.add_command(label="Delete", command=self.edit_delete)
-        edit_m.add_separator()
-        edit_m.add_command(label="Find...\tCtrl+F", command=lambda: self.show_find(False))
-        edit_m.add_command(label="Find Next\tF3", command=self.find_next)
-        edit_m.add_command(label="Replace...\tCtrl+H", command=lambda: self.show_find(True))
-        edit_m.add_command(label="Search in Files...\tCtrl+Shift+F", command=self.show_search)
-        edit_m.add_separator()
-        edit_m.add_command(label="Select All\tCtrl+A", command=self.select_all)
-        edit_m.add_command(label="Time/Date\tF5", command=self.insert_datetime)
+            return [
+                cmd("New", "Ctrl+N", self.new_tab),
+                cmd("New Window", "", self._new_window),
+                cmd("Open...", "Ctrl+O", self.open_file_dialog),
+                sep,
+                cmd("Save", "Ctrl+S", self.save),
+                cmd("Save As...", "Ctrl+Shift+S", self.save_as),
+                sep,
+                cmd("Close tab", "Ctrl+W", self.close_tab),
+                cmd("Exit", "", self.on_exit),
+            ]
         if kind == "edit":
-            self._post_menu(edit_m, anchor)
-            return
-
-        fmt_m = menu()
-        fmt_m.add_checkbutton(
-            label="Word Wrap", variable=self.wrap_var, command=self.toggle_wrap
-        )
-        fmt_m.add_separator()
-        fmt_m.add_command(label="Font...", command=self.show_font_dialog)
-        fmt_m.add_command(label="Zoom In\tCtrl++", command=lambda: self.zoom(1))
-        fmt_m.add_command(label="Zoom Out\tCtrl+-", command=lambda: self.zoom(-1))
-        fmt_m.add_command(label="Reset Zoom\tCtrl+0", command=self.reset_zoom)
-        fmt_m.add_separator()
-        endings = menu(fmt_m)
-        endings.add_command(label="Windows (CRLF)", command=lambda: self.set_line_ending("crlf"))
-        endings.add_command(label="Unix (LF)", command=lambda: self.set_line_ending("lf"))
-        fmt_m.add_cascade(label="Line Endings", menu=endings)
+            return [
+                cmd("Undo", "Ctrl+Z", self.edit_undo),
+                cmd("Redo", "Ctrl+Y", self.edit_redo),
+                cmd("Time Machine Undo...", "Ctrl+Alt+Z", self.show_time_machine),
+                sep,
+                cmd("Cut", "Ctrl+X", lambda: self._event("<<Cut>>")),
+                cmd("Copy", "Ctrl+C", lambda: self._event("<<Copy>>")),
+                cmd("Paste", "Ctrl+V", lambda: self._event("<<Paste>>")),
+                cmd("Delete", "", self.edit_delete),
+                sep,
+                cmd("Find...", "Ctrl+F", lambda: self.show_find(False)),
+                cmd("Find Next", "F3", self.find_next),
+                cmd("Replace...", "Ctrl+H", lambda: self.show_find(True)),
+                cmd("Search in Files...", "Ctrl+Shift+F", self.show_search),
+                sep,
+                cmd("Select All", "Ctrl+A", self.select_all),
+                cmd("Time/Date", "F5", self.insert_datetime),
+            ]
         if kind == "format":
-            self._post_menu(fmt_m, anchor)
-            return
-
-        view_m = menu()
-        view_m.add_checkbutton(
-            label="Status Bar", variable=self.status_var, command=self.toggle_statusbar
-        )
-        view_m.add_checkbutton(
-            label="Bookmark Sidebar\tCtrl+B",
-            variable=self.sidebar_var,
-            command=self.toggle_sidebar,
-        )
-        view_m.add_checkbutton(
-            label="Typewriter Focus Mode\tCtrl+Shift+T",
-            variable=self.typewriter_var,
-            command=self.toggle_typewriter,
-        )
-        view_m.add_checkbutton(
-            label="Live Tail (follow this file)",
-            variable=self.live_tail_var,
-            command=self.toggle_live_tail,
-        )
-        view_m.add_checkbutton(
-            label="Show Typing Speed",
-            variable=self.typing_speed_var,
-            command=self.toggle_typing_speed,
-        )
-        view_m.add_separator()
-        view_m.add_checkbutton(
-            label="Dark Mode\tCtrl+Shift+D",
-            variable=self.theme_var,
-            command=self.toggle_theme,
-        )
-        view_m.add_separator()
-        view_m.add_command(label="Settings...", command=self.show_settings)
+            return [
+                check("Word Wrap", "", self.wrap_var, self.toggle_wrap, preset=True),
+                sep,
+                cmd("Font...", "", self.show_font_dialog),
+                cmd("Zoom In", "Ctrl++", lambda: self.zoom(1)),
+                cmd("Zoom Out", "Ctrl+-", lambda: self.zoom(-1)),
+                cmd("Reset Zoom", "Ctrl+0", self.reset_zoom),
+                sep,
+                (
+                    "cascade",
+                    "Line Endings",
+                    "",
+                    [
+                        cmd("Windows (CRLF)", "", lambda: self.set_line_ending("crlf")),
+                        cmd("Unix (LF)", "", lambda: self.set_line_ending("lf")),
+                    ],
+                ),
+            ]
         if kind == "view":
-            self._post_menu(view_m, anchor)
-            return
-
-        bm_m = menu()
-        bm_m.add_command(
-            label="Bookmark current file\tCtrl+D",
-            command=lambda: self.sidebar.add_current(),
-        )
-        bm_m.add_command(label="Toggle List / Reel", command=self.toggle_bookmark_mode)
-        bm_m.add_command(label="Add group", command=lambda: self.sidebar.add_group())
+            return [
+                check("Status Bar", "", self.status_var, self.toggle_statusbar, preset=True),
+                check("Bookmark Sidebar", "Ctrl+B", self.sidebar_var, self.toggle_sidebar),
+                check("Typewriter Focus Mode", "Ctrl+Shift+T", self.typewriter_var, self.toggle_typewriter),
+                check("Live Tail (follow this file)", "", self.live_tail_var, self.toggle_live_tail),
+                check("Show Typing Speed", "", self.typing_speed_var, self.toggle_typing_speed, preset=True),
+                sep,
+                check("Dark Mode", "Ctrl+Shift+D", self.theme_var, self.toggle_theme),
+                sep,
+                cmd("Settings...", "", self.show_settings),
+            ]
         if kind == "bookmarks":
-            self._post_menu(bm_m, anchor)
-            return
-
-        help_m = menu()
-        help_m.add_command(label="About Slate", command=self.show_about)
+            return [
+                cmd("Bookmark current file", "Ctrl+D", lambda: self.sidebar.add_current()),
+                cmd("Toggle List / Reel", "", self.toggle_bookmark_mode),
+                cmd("Add group", "", lambda: self.sidebar.add_group()),
+            ]
         if kind == "help":
-            self._post_menu(help_m, anchor)
-            return
-
-    def _post_menu(self, menu, anchor):
-        # Orphan menus from earlier sections of _show_menu hang off the
-        # anchor button; drop them (submenus hang off the menu itself).
-        for child in list(anchor.winfo_children()):
-            if isinstance(child, tk.Menu) and child is not menu and child.master is anchor:
-                try:
-                    child.destroy()
-                except tk.TclError:
-                    pass
-        try:
-            menu.tk_popup(
-                anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height() + 2
-            )
-        except tk.TclError:
-            pass
-        try:
-            menu.destroy()
-        except tk.TclError:
-            pass
-
+            return [cmd("About Slate", "", self.show_about)]
+        return []
     def _build_sidebar_switcher(self):
         """Small Bookmarks / Search switcher at the top of the sidebar."""
-        bar = tk.Frame(self.sidebar_host, bg=self.colors["panel_bg"], height=32)
+        bar = tk.Frame(self.sidebar_host, bg=self.colors["sidebar_bg"], height=32)
         bar.pack(fill="x", side="top")
         bar.pack_propagate(False)
         self.view_switcher = bar
@@ -345,7 +305,7 @@ class SlateApp:
                 command=lambda v=view: self.set_sidebar_view(v),
                 kind="ghost",
                 height=28,
-                parent_bg=self.colors["panel_bg"],
+                parent_bg=self.colors["sidebar_bg"],
             )
             btn.pack(side="left", padx=(6, 2))
             self.view_buttons[view] = btn
@@ -542,6 +502,11 @@ class SlateApp:
         if getattr(self, "live_tail_var", None) is not None:
             self.live_tail_var.set(bool(tab.live_tail))
         self.update_statusbar()
+        if getattr(self, "sidebar", None) is not None:
+            try:
+                self.sidebar.update_active_highlight()
+            except Exception:
+                pass
         tab.text.focus_set()
 
     def close_tab(self, tab=None):
@@ -855,10 +820,10 @@ class SlateApp:
                 child.configure(bg=self.colors["panel_bg"])
 
         self.sidebar_host.configure(bg=self.colors["sidebar_bg"])
-        self.view_switcher.configure(bg=self.colors["panel_bg"])
+        self.view_switcher.configure(bg=self.colors["sidebar_bg"])
         for btn in self.view_buttons.values():
-            btn.configure(bg=self.colors["panel_bg"])
-            btn.set_colors(self.colors, parent_bg=self.colors["panel_bg"])
+            btn.configure(bg=self.colors["sidebar_bg"])
+            btn.set_colors(self.colors, parent_bg=self.colors["sidebar_bg"])
 
         for tab in self.tabs:
             tab.apply_theme(self.colors)

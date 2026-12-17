@@ -1,11 +1,12 @@
 """The right-hand bookmark shelf: list mode and reel mode, with soft motion."""
 
+import math
 import os
 import tkinter as tk
 from tkinter import colorchooser, messagebox, simpledialog, ttk
 
 from .state import new_id, now_iso
-from .widgets import ScrollFrame, animate_bg, mix
+from .widgets import PopupMenu, ScrollFrame, animate_bg, ease_out, mix
 
 
 def first_line(content, limit=120):
@@ -28,13 +29,14 @@ class BookmarkSidebar:
         self.header = tk.Frame(self.frame, bg=c["sidebar_bg"])
         self.header.pack(fill="x", padx=10, pady=(10, 6))
 
-        tk.Label(
+        self.title_lbl = tk.Label(
             self.header,
-            text="Bookmarks",
+            text="BOOKMARKS",
             bg=c["sidebar_bg"],
-            fg=c["fg"],
-            font=("Segoe UI", 9, "bold"),
-        ).pack(side="left")
+            fg=c["muted"],
+            font=("Segoe UI", 8, "bold"),
+        )
+        self.title_lbl.pack(side="left")
 
         self.mode = app.state.get("bookmark_mode", "list")
         self.list_btn = app.make_button(
@@ -94,8 +96,9 @@ class BookmarkSidebar:
         if isinstance(sub, tk.Frame):
             sub.configure(bg=c["sidebar_bg"])
         for widget in self.header.winfo_children():
-            if isinstance(widget, tk.Label):
+            if isinstance(widget, tk.Label) and widget is not self.title_lbl:
                 widget.configure(bg=c["sidebar_bg"], fg=c["fg"])
+        self.title_lbl.configure(bg=c["sidebar_bg"], fg=c["muted"])
         for btn in (self.list_btn, self.reel_btn, self.group_btn, self.star_btn):
             btn.configure(bg=c["sidebar_bg"])
             btn.set_colors(c, parent_bg=c["sidebar_bg"])
@@ -127,6 +130,121 @@ class BookmarkSidebar:
         self.render()
         self.app.request_state_save()
 
+    def _fade_in(self, widgets, base, delay=0):
+        if not self.app.state.get("ui_motion", True):
+            return
+        accent = self.app.colors.get("accent", "#005FB8")
+
+        def go():
+            for w in widgets:
+                try:
+                    if w.winfo_exists():
+                        animate_bg(w, mix(base, accent, 0.25), base, ms=280, steps=8)
+                except tk.TclError:
+                    pass
+
+        if delay:
+            self.body.after(min(delay, 300), go)
+        else:
+            go()
+
+    def _bind_hover(self, widgets, base, buttons=()):
+        c = self.app.colors
+        hover = c.get("sidebar_hover", c.get("hover_bg", "#2A2D2E"))
+
+        def apply(color):
+            for w in widgets:
+                try:
+                    if self.app.state.get("ui_motion", True):
+                        animate_bg(w, w.cget("bg"), color, ms=120, steps=6)
+                    else:
+                        w.configure(bg=color)
+                except tk.TclError:
+                    pass
+            for b in buttons:
+                b.set_colors(self.app.colors, parent_bg=color)
+
+        def enter(e):
+            if getattr(e, "detail", 0) == 1:
+                return
+            apply(hover)
+
+        def leave(e):
+            if getattr(e, "detail", 0) == 1:
+                return
+            apply(base() if callable(base) else base)
+
+        for w in widgets:
+            if w in buttons:
+                continue
+            w.bind("<Enter>", enter)
+            w.bind("<Leave>", leave)
+
+    def _make_chevron(self, parent, expanded):
+        canvas = tk.Canvas(
+            parent, width=14, height=14,
+            bg=self.app.colors["sidebar_bg"], highlightthickness=0, bd=0,
+        )
+        self._draw_chevron(canvas, 90.0 if expanded else 0.0)
+        return canvas
+
+    def _draw_chevron(self, canvas, angle):
+        canvas.delete("chev")
+        rad = math.radians(angle)
+        cx = cy = 7.0
+        r = 4.5
+        tip = (cx + r * math.cos(rad), cy + r * math.sin(rad))
+        p1 = (
+            tip[0] + r * math.cos(rad + math.radians(140)),
+            tip[1] + r * math.sin(rad + math.radians(140)),
+        )
+        p2 = (
+            tip[0] + r * math.cos(rad - math.radians(140)),
+            tip[1] + r * math.sin(rad - math.radians(140)),
+        )
+        canvas.create_line(
+            p1[0], p1[1], tip[0], tip[1], p2[0], p2[1],
+            fill=self.app.colors.get("muted", "#616161"), width=2,
+            capstyle="round", tags="chev",
+        )
+
+    def _animate_chevron(self, canvas, from_a, to_a, done=None):
+        if not self.app.state.get("ui_motion", True):
+            self._draw_chevron(canvas, to_a)
+            if done:
+                done()
+            return
+
+        def step(i):
+            try:
+                if not canvas.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            self._draw_chevron(canvas, from_a + (to_a - from_a) * ease_out(i / 7))
+            if i < 7:
+                canvas.after(18, lambda: step(i + 1))
+            elif done:
+                done()
+
+        step(0)
+
+    def _toggle_group(self, group):
+        collapsed = not group.get("collapsed", False)
+        group["collapsed"] = collapsed
+        self.app.request_state_save()
+        canvas = getattr(self, "_chevrons", {}).get(group["id"])
+        if not self.app.state.get("ui_motion", True) or canvas is None:
+            self.render()
+            return
+        if collapsed:
+            self._animate_chevron(canvas, 90.0, 0.0, done=self.render)
+        else:
+            self.render()
+            new_canvas = getattr(self, "_chevrons", {}).get(group["id"])
+            if new_canvas is not None:
+                self._animate_chevron(new_canvas, 0.0, 90.0)
+
     def _render_list(self):
         c = self.app.colors
         if not self.app.state["groups"]:
@@ -136,75 +254,173 @@ class BookmarkSidebar:
             ).pack(anchor="w", padx=10, pady=8)
             return
 
+        self._chevrons = {}
+        self._row_registry = {}
         for group in self.app.state["groups"]:
-            gf = tk.Frame(self.body, bg=c["group_bg"], highlightbackground=c["border"], highlightthickness=1)
-            gf.pack(fill="x", padx=8, pady=5, anchor="n")
-
-            head = tk.Frame(gf, bg=c["group_bg"])
-            head.pack(fill="x", padx=8, pady=(7, 3))
-            tk.Label(
-                head, text=group["name"], bg=c["group_bg"], fg=c["fg"],
-                font=("Segoe UI", 9, "bold"),
-            ).pack(side="left")
-            self.app.make_button(
-                head, "★ current", kind="ghost", parent_bg=c["group_bg"],
-                command=lambda gid=group["id"]: self.add_current(gid),
-            ).pack(side="right", padx=(0, 3))
-            self.app.make_button(
-                head, "⋯", kind="icon", parent_bg=c["group_bg"], width=24, height=22,
-                command=lambda g=group: self._group_menu(g, head),
-            ).pack(side="right")
-
             bookmarks = self.bookmarks_for(group["id"])
-            if not bookmarks:
-                tk.Label(
-                    gf, text="Pin a file here — Ctrl+D", bg=c["group_bg"],
-                    fg=c["muted"], font=("Segoe UI", 8),
-                ).pack(anchor="w", padx=10, pady=(0, 8))
+            collapsed = bool(group.get("collapsed", False))
+            section = tk.Frame(self.body, bg=c["sidebar_bg"])
+            section.pack(fill="x", pady=(6, 0))
+
+            head = tk.Frame(section, bg=c["sidebar_bg"], height=26)
+            head.pack(fill="x")
+            head.pack_propagate(False)
+            chev = self._make_chevron(head, not collapsed)
+            chev.pack(side="left", padx=(8, 2), pady=6)
+            self._chevrons[group["id"]] = chev
+            dot = tk.Label(
+                head, text="●", fg=group.get("color", c["accent"]),
+                bg=c["sidebar_bg"], font=("Segoe UI", 8),
+            )
+            dot.pack(side="left", padx=(0, 4))
+            name_lbl = tk.Label(
+                head, text=group["name"], bg=c["sidebar_bg"], fg=c["fg"],
+                font=("Segoe UI", 9, "bold"),
+            )
+            name_lbl.pack(side="left")
+            count_lbl = tk.Label(
+                head, text=str(len(bookmarks)),
+                bg=c.get("selected_bg", c["sidebar_bg"]), fg=c["muted"],
+                font=("Segoe UI", 8), padx=5,
+            )
+            count_lbl.pack(side="left", padx=(6, 0))
+            star_btn = self.app.make_button(
+                head, "★ current", kind="ghost", parent_bg=c["sidebar_bg"],
+                height=22, font_size=8,
+                command=lambda gid=group["id"]: self.add_current(gid),
+            )
+            star_btn.pack(side="right", padx=(0, 3), pady=2)
+            menu_btn = self.app.make_button(
+                head, "⋯", kind="icon", parent_bg=c["sidebar_bg"], width=24, height=22,
+                radius=6, font_size=11,
+                command=lambda g=group: self._group_menu(g, head),
+            )
+            menu_btn.pack(side="right", pady=2)
+
+            header_widgets = [head, chev, dot, name_lbl, count_lbl]
+            self._bind_hover(
+                header_widgets, c["sidebar_bg"], buttons=(star_btn, menu_btn)
+            )
+            for w in header_widgets:
+                w.bind("<Button-1>", lambda e, g=group: self._toggle_group(g))
+
+            if collapsed:
                 continue
 
-            for bm in bookmarks:
-                self._render_row(gf, bm, group)
+            rows_wrap = tk.Frame(section, bg=c["sidebar_bg"])
+            rows_wrap.pack(fill="x", pady=(0, 4))
+            tk.Frame(rows_wrap, bg=c["border"], width=1).pack(
+                side="left", fill="y", padx=(15, 0)
+            )
+            inner = tk.Frame(rows_wrap, bg=c["sidebar_bg"])
+            inner.pack(side="left", fill="both", expand=True, padx=(0, 4))
 
-    def _render_row(self, parent, bm, group):
+            if not bookmarks:
+                tk.Label(
+                    inner, text="Pin a file here — Ctrl+D", bg=c["sidebar_bg"],
+                    fg=c["muted"], font=("Segoe UI", 8),
+                ).pack(anchor="w", padx=(14, 8), pady=(3, 7))
+                continue
+
+            for idx, bm in enumerate(bookmarks):
+                self._render_row(inner, bm, group, idx)
+
+    def _render_row(self, parent, bm, group, index=0):
         c = self.app.colors
-        row = tk.Frame(parent, bg=c["group_bg"])
-        row.pack(fill="x", pady=1, padx=4)
-        animate_bg(row, mix(c["group_bg"], c["accent"], 0.28), c["group_bg"], ms=300)
+        active_tab = self.app.active_tab
+        is_active = active_tab is not None and self.find_for_tab(active_tab) is bm
+        base = c.get("sidebar_active", c["sidebar_bg"]) if is_active else c["sidebar_bg"]
 
-        tk.Label(
-            row, text="●", fg=group.get("color", c["accent"]),
-            bg=c["group_bg"], font=("Segoe UI", 9), padx=2,
-        ).pack(side="left")
+        row = tk.Frame(parent, bg=base)
+        row.pack(fill="x", pady=1, padx=(2, 6))
+
+        dot = tk.Label(
+            row, text="●", fg=group.get("color", c["accent"]), bg=base,
+            font=("Segoe UI", 8),
+        )
+        dot.pack(side="left", padx=(6, 4), fill="y")
+
+        right = tk.Frame(row, bg=base)
+        right.pack(side="left", fill="both", expand=True, pady=(3, 4))
 
         title_text = bm.get("label") or "Untitled"
         if bm.get("line", 1) > 1:
             title_text += f"  ↳ {bm['line']}"
         title = tk.Label(
-            row, text=title_text, bg=c["group_bg"], fg=c["fg"],
-            font=("Segoe UI", 9, "bold"), anchor="w",
+            right, text=title_text, bg=base, fg=c["fg"],
+            font=("Segoe UI", 9, "bold" if is_active else "normal"), anchor="w",
         )
-        title.pack(side="left", fill="x", expand=True, padx=(2, 2))
-        title.bind("<Button-1>", lambda e, b=bm: self.activate(b))
-
+        title.pack(fill="x")
         meta = tk.Label(
-            row, text=self._meta_text(bm), bg=c["group_bg"], fg=c["muted"],
-            font=("Segoe UI", 8),
+            right, text=self._meta_text(bm), bg=base, fg=c["muted"],
+            font=("Segoe UI", 8), anchor="w",
         )
-        meta.pack(side="left", padx=(0, 2))
-        meta.bind("<Button-1>", lambda e, b=bm: self.activate(b))
+        meta.pack(fill="x")
+        preview_text = bm.get("preview") or first_line(bm.get("content_snapshot") or "")
+        preview = tk.Label(
+            right, text=preview_text, bg=base, fg=c["muted"],
+            font=("Segoe UI", 8), anchor="w", wraplength=225, justify="left",
+        )
+        preview.pack(fill="x")
 
+        action_btns = []
         for glyph, cmd in (
             ("↑", lambda b=bm: self.move_order(b, -1)),
             ("↓", lambda b=bm: self.move_order(b, 1)),
             ("×", lambda b=bm: self.remove(b)),
         ):
-            self.app.make_button(
-                row, glyph, kind="icon", parent_bg=c["group_bg"],
+            btn = self.app.make_button(
+                row, glyph, kind="icon", parent_bg=base,
                 width=22, height=20, radius=6, font_size=10, command=cmd,
-            ).pack(side="right", padx=1)
+            )
+            btn.pack(side="right", padx=1, pady=(4, 0))
+            action_btns.append(btn)
 
-        row.bind("<Button-3>", lambda e, b=bm: self._bookmark_menu(b, e))
+        widgets = [row, dot, right, title, meta, preview]
+        self._row_registry[bm.get("id")] = {
+            "widgets": widgets,
+            "buttons": action_btns,
+            "title": title,
+            "bm": bm,
+            "base": base,
+        }
+        self._bind_hover(
+            widgets,
+            lambda b=bm: (
+                self.app.colors.get("sidebar_active", self.app.colors["sidebar_bg"])
+                if self.app.active_tab is not None
+                and self.find_for_tab(self.app.active_tab) is b
+                else self.app.colors["sidebar_bg"]
+            ),
+            buttons=tuple(action_btns),
+        )
+        for w in widgets:
+            w.bind("<Button-1>", lambda e=None, b=bm: self.activate(b))
+            w.bind("<Button-3>", lambda e=None, b=bm: self._bookmark_menu(b, e))
+        self._fade_in(widgets + action_btns, base, delay=index * 30)
+
+    def update_active_highlight(self):
+        active_bm = None
+        if self.app.active_tab is not None:
+            active_bm = self.find_for_tab(self.app.active_tab)
+        c = self.app.colors
+        for entry in getattr(self, "_row_registry", {}).values():
+            is_active = entry["bm"] is active_bm
+            target = c.get("sidebar_active", c["sidebar_bg"]) if is_active else c["sidebar_bg"]
+            entry["base"] = target
+            for w in entry["widgets"]:
+                try:
+                    w.configure(bg=target)
+                except tk.TclError:
+                    pass
+            for b in entry["buttons"]:
+                b.set_colors(c, parent_bg=target)
+            try:
+                entry["title"].configure(
+                    font=("Segoe UI", 9, "bold" if is_active else "normal")
+                )
+            except tk.TclError:
+                pass
 
     def _render_reel(self):
         c = self.app.colors
@@ -212,11 +428,13 @@ class BookmarkSidebar:
         picker.pack(fill="x", padx=10, pady=(2, 8))
         tk.Label(picker, text="Show:", bg=c["sidebar_bg"], fg=c["muted"],
                  font=("Segoe UI", 8)).pack(side="left")
-        values = ["All groups"] + [g["name"] for g in self.app.state["groups"]]
-        combo = ttk.Combobox(picker, values=values, state="readonly", width=18)
-        combo.set(self._group_name(self.reel_group_id) or "All groups")
-        combo.pack(side="left", padx=(6, 0))
-        combo.bind("<<ComboboxSelected>>", lambda e: self._on_reel_filter(combo.get()))
+        current = self._group_name(self.reel_group_id) or "All groups"
+        self.reel_filter_btn = self.app.make_button(
+            picker, f"{current}  ▾", kind="ghost", height=24, radius=6,
+            parent_bg=c["sidebar_bg"],
+            command=self._show_reel_filter_menu,
+        )
+        self.reel_filter_btn.pack(side="left", padx=(6, 0))
 
         bookmarks = self.reel_bookmarks()
         if not bookmarks:
@@ -249,23 +467,28 @@ class BookmarkSidebar:
         bar.pack(fill="x", pady=(0, 12))
         bar.pack_propagate(False)
 
-        tk.Label(
+        title_lbl = tk.Label(
             inner, text=bm.get("label") or "Untitled", bg=c["card_bg"], fg=c["fg"],
             font=("Segoe UI", 12, "bold"), anchor="w", justify="left", wraplength=230,
-        ).pack(anchor="w")
-        tk.Label(
+        )
+        title_lbl.pack(anchor="w")
+        meta_lbl = tk.Label(
             inner,
             text=f"{group['name']}  ·  {self._meta_text(bm)}",
             bg=c["card_bg"], fg=c["muted"], font=("Segoe UI", 8),
             anchor="w", justify="left", wraplength=230,
-        ).pack(anchor="w", pady=(3, 12))
+        )
+        meta_lbl.pack(anchor="w", pady=(3, 12))
 
-        tk.Label(
+        preview_lbl = tk.Label(
             inner,
             text=bm.get("preview") or first_line(bm.get("content_snapshot") or ""),
-            bg=c["card_bg"], fg=c["fg"], font=("Consolas", 9),
-            justify="left", anchor="w", wraplength=230,
-        ).pack(anchor="w", fill="x")
+            bg=c["text_bg"], fg=c["text_fg"], font=("Consolas", 9),
+            justify="left", anchor="nw", wraplength=210,
+            highlightbackground=c["border"], highlightthickness=1,
+            padx=10, pady=8,
+        )
+        preview_lbl.pack(anchor="w", fill="x", pady=(0, 4))
 
         nav = tk.Frame(inner, bg=c["card_bg"])
         nav.pack(fill="x", side="bottom", pady=(12, 0))
@@ -289,6 +512,9 @@ class BookmarkSidebar:
             nav, "×", kind="icon", parent_bg=c["card_bg"], width=26, height=24,
             command=lambda: self.remove(bm),
         ).pack(side="right", padx=(0, 5))
+
+        self._fade_in([card, inner, title_lbl, meta_lbl, nav], c["card_bg"])
+        self._fade_in([preview_lbl], c["text_bg"])
 
         def _flip_card(event):
             self.flip(-1 if event.delta > 0 else 1)
@@ -487,32 +713,40 @@ class BookmarkSidebar:
 
     # ------------------------------------------------------------ menus
     def _bookmark_menu(self, bm, event):
-        c = self.app.colors
-        menu = tk.Menu(self.frame, tearoff=0, bg=c["button_bg"], fg=c["fg"],
-                       activebackground=c["button_hover"], activeforeground=c["fg"])
-        menu.add_command(label="Open / Jump", command=lambda: self.activate(bm))
-        menu.add_command(label="Rename label", command=lambda: self._rename_bookmark(bm))
-        move = tk.Menu(menu, tearoff=0, bg=c["button_bg"], fg=c["fg"],
-                       activebackground=c["button_hover"], activeforeground=c["fg"])
-        for g in self.app.state["groups"]:
-            move.add_command(
-                label=g["name"], command=lambda gid=g["id"]: self.move_to_group(bm, gid)
-            )
-        menu.add_cascade(label="Move to group", menu=move)
-        menu.add_separator()
-        menu.add_command(label="Copy path", command=lambda: self._copy_path(bm))
-        menu.add_command(label="Remove bookmark", command=lambda: self.remove(bm))
-        menu.tk_popup(event.x_root, event.y_root)
+        if event is None:
+            return
+        move_items = [
+            ("command", g["name"], "", lambda gid=g["id"]: self.move_to_group(bm, gid))
+            for g in self.app.state["groups"]
+        ]
+        items = [
+            ("command", "Open / Jump", "", lambda: self.activate(bm)),
+            ("command", "Rename label", "", lambda: self._rename_bookmark(bm)),
+            ("cascade", "Move to group", "", move_items),
+            ("separator",),
+            ("command", "Copy path", "", lambda: self._copy_path(bm)),
+            ("command", "Remove bookmark", "", lambda: self.remove(bm)),
+        ]
+        self._context_popup = PopupMenu(
+            self.frame, event.x_root, event.y_root, items, self.app.colors,
+            animate=bool(self.app.state.get("ui_motion", True)),
+        )
 
     def _group_menu(self, group, widget):
-        c = self.app.colors
-        menu = tk.Menu(self.frame, tearoff=0, bg=c["button_bg"], fg=c["fg"],
-                       activebackground=c["button_hover"], activeforeground=c["fg"])
-        menu.add_command(label="Rename group", command=lambda: self.rename_group(group))
-        menu.add_command(label="Change color", command=lambda: self.color_group(group))
-        menu.add_separator()
-        menu.add_command(label="Delete group", command=lambda: self.delete_group(group))
-        menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height())
+        items = [
+            ("command", "Rename group", "", lambda: self.rename_group(group)),
+            ("command", "Change color", "", lambda: self.color_group(group)),
+            ("separator",),
+            ("command", "Delete group", "", lambda: self.delete_group(group)),
+        ]
+        self._context_popup = PopupMenu(
+            widget,
+            widget.winfo_rootx(),
+            widget.winfo_rooty() + widget.winfo_height() + 2,
+            items,
+            self.app.colors,
+            animate=bool(self.app.state.get("ui_motion", True)),
+        )
 
     def _rename_bookmark(self, bm):
         name = simpledialog.askstring(
@@ -536,6 +770,27 @@ class BookmarkSidebar:
         if len(src) > 34:
             src = "…" + src[-33:]
         return f"line {line} · {src}"
+
+    def _show_reel_filter_menu(self):
+        btn = getattr(self, "reel_filter_btn", None)
+        if btn is None or not btn.winfo_exists():
+            return
+        current = self._group_name(self.reel_group_id) or "All groups"
+        items = []
+        for name in ["All groups"] + [g["name"] for g in self.app.state["groups"]]:
+            items.append((
+                "check", name, "", name == current,
+                lambda n=name: self._on_reel_filter(n),
+            ))
+        self._reel_popup = PopupMenu(
+            btn,
+            btn.winfo_rootx(),
+            btn.winfo_rooty() + btn.winfo_height() + 2,
+            items,
+            self.app.colors,
+            anchor=btn,
+            animate=bool(self.app.state.get("ui_motion", True)),
+        )
 
     def _on_reel_filter(self, selected):
         if selected == "All groups":

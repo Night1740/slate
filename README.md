@@ -13,7 +13,7 @@ Grab `Slate.exe` from the [latest release (v0.3.0)](https://github.com/Night1740
 Double-click `run_slate.bat`, or:
 
 ```powershell
-cd C:\Users\91958\projects\slate
+cd P:\OpenCode Projects\slate
 python slate.py
 ```
 
@@ -40,15 +40,12 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 - Reel mode: flip through bookmarked files one card at a time with arrows or the mouse wheel
 - Bookmarked untitled scratch tabs survive being closed — the shelf keeps their content
 
-### Phase 1 additions
+### Phase 1 additions (UI polish & search)
 
-- **Time Machine Undo** (`Ctrl+Alt+Z`) — every burst of typing is snapshotted (last hour, up to 200 points per tab). Scrub the slider, preview any point, and restore it; your cursor position comes back too.
-- **Typewriter Focus Mode** (`Ctrl+Shift+T`, or View menu) — the current line stays centered while you type and everything else dims.
-- **Live Tail** (View menu) — follow a saved log file as it grows: new lines append live and stick to the bottom; it pauses while you have unsaved edits.
-- **Finished live stats** — the status bar now shows lines and reading time (~200 wpm) alongside words/chars, plus selection-only stats whenever text is selected.
-- **Live typing speed** — the status bar also shows your current typing speed in wpm (momentary, updated on every keystroke) plus your session average, Monkeytype-style. Paste doesn't count. Toggle it in View → Show Typing Speed.
-- **Crash-proof sessions, finished** — session restore now also remembers your scroll position, and state is saved every 5 seconds.
-- **Opens maximized** — Slate launches full-screen (maximized window) instead of a small floating window; un-maximize anytime with the usual window button.
+- **Search in Files** (`Ctrl+Shift+F`) — right sidebar switches between Bookmarks and Search. Scope: **Open files** (instant) or **Folder** (walks a directory, skips binaries, `.git`, `node_modules`, etc., caps at 2 MB/file, 500 results). Plain substring with optional match-case. Click a result to open the file at that line.
+- **Ctrl+Backspace** — delete the word (or whitespace run) before the caret; at line start joins the line with the previous one.
+- **One combined tab/nav bar** — tabs on the left, quick actions on the right; no separate toolbar.
+- Session restore now remembers the sidebar view (Bookmarks/Search) and search folder/scope.
 
 ### Windows 11 Fluent-inspired UI and motion
 
@@ -81,8 +78,8 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 | `F5` | Insert time and date |
 | `Ctrl+D` | Bookmark current file |
 | `Ctrl+B` | Toggle bookmark sidebar |
-| `Ctrl+Shift+T` | Toggle Typewriter Focus Mode |
-| `Ctrl+Alt+Z` | Time Machine Undo (snapshot history) |
+| `Ctrl+Shift+F` | Search in Files (sidebar) |
+| `Ctrl+Backspace` | Delete previous word |
 | `Ctrl+Shift+D` | Toggle dark mode |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+Mouse Wheel` | Zoom |
