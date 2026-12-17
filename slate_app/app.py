@@ -94,7 +94,7 @@ class SlateApp:
         self.paned.rowconfigure(0, weight=1)
 
         # ---- LEFT: File Explorer ----
-        self.explorer_host = tk.Frame(self.paned, bg=self.colors["sidebar_bg"], width=280)
+        self.explorer_host = tk.Frame(self.paned, bg=self.colors["sidebar_bg"])
         self.explorer_host.pack_propagate(False)
         self.explorer = FileExplorer(self, self.explorer_host)
         self.explorer_visible = bool(self.state.get("show_explorer", True))
@@ -127,6 +127,10 @@ class SlateApp:
 
         # ---- RIGHT: Sidebar (Bookmarks/Search) ----
         self.sidebar_host = tk.Frame(self.paned, bg=self.colors["sidebar_bg"])
+        # No width propagation: the grid column's minsize (set by dragging
+        # the divider) must be free to shrink below the sidebar's own
+        # requested width, otherwise the column can never get narrower.
+        self.sidebar_host.pack_propagate(False)
         self._build_sidebar_switcher()
 
         self.sidebar = BookmarkSidebar(self, self.sidebar_host)

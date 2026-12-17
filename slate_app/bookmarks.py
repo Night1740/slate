@@ -53,6 +53,8 @@ class BookmarkSidebar:
 
         sub = tk.Frame(self.header, bg=c["sidebar_bg"])
         sub.pack(side="right", padx=(0, 6))
+        self._header_actions = sub
+        self.frame.bind("<Configure>", self._on_width_configure)
         self.group_btn = app.make_button(
             sub, "+ Group", command=self.add_group,
             kind="ghost", parent_bg=c["sidebar_bg"],
@@ -80,6 +82,17 @@ class BookmarkSidebar:
         self._configure_styles()
         self._sync_mode_buttons()
         self.render()
+
+    def _on_width_configure(self, event):
+        # Hide the +Group/star cluster when the sidebar is dragged narrow
+        # so the title and List/Reel buttons never get clipped.
+        sub = getattr(self, "_header_actions", None)
+        if sub is None or not sub.winfo_exists():
+            return
+        if event.width < 275 and sub.winfo_manager() == "pack":
+            sub.pack_forget()
+        elif event.width >= 275 and sub.winfo_manager() != "pack":
+            sub.pack(side="right", padx=(0, 6))
 
     # ------------------------------------------------------------ styles
     def _configure_styles(self):
