@@ -67,6 +67,19 @@ class SlateApp:
     def _build_ui(self):
         self._build_menu()
 
+        # Pack the status bar before the paned window so it always reserves
+        # its strip, even in short windows where the paned pane's requested
+        # height would otherwise squeeze it off-screen.
+        self.statusbar = ttk.Frame(self.root, style="Status.TFrame")
+        if self.state.get("show_statusbar", True):
+            self.statusbar.pack(fill="x", side="bottom")
+        self.status_left = ttk.Label(self.statusbar, style="Status.TLabel")
+        self.status_left.pack(side="left")
+        self.status_mid = ttk.Label(self.statusbar, style="Status.TLabel")
+        self.status_mid.pack(side="left")
+        self.status_right = ttk.Label(self.statusbar, style="Status.TLabel")
+        self.status_right.pack(side="right")
+
         self.paned = ttk.PanedWindow(self.root, orient="horizontal")
         self.paned.pack(fill="both", expand=True)
 
@@ -99,15 +112,6 @@ class SlateApp:
                 )
             except Exception:
                 pass
-
-        self.statusbar = ttk.Frame(self.root, style="Status.TFrame")
-        self.statusbar.pack(fill="x", side="bottom")
-        self.status_left = ttk.Label(self.statusbar, style="Status.TLabel")
-        self.status_left.pack(side="left")
-        self.status_mid = ttk.Label(self.statusbar, style="Status.TLabel")
-        self.status_mid.pack(side="left")
-        self.status_right = ttk.Label(self.statusbar, style="Status.TLabel")
-        self.status_right.pack(side="right")
 
         self.refresh_tabbar()
         self.update_statusbar()

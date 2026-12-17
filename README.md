@@ -6,7 +6,7 @@ All your tabs stay open and behave like normal Notepad tabs. Star the ones that 
 
 ## Download (Windows desktop app)
 
-Grab `Slate.exe` from the [latest release (v0.2.0)](https://github.com/Night1740/slate/releases/tag/v0.2.0) — no Python needed, just double-click it. It opens maximized, full-screen. (The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
+Grab `Slate.exe` from the [latest release (v0.2.1)](https://github.com/Night1740/slate/releases/tag/v0.2.1) — no Python needed, just double-click it. It opens maximized, full-screen. (The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
 
 ## Run from source
 
