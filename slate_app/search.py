@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from .widgets import ScrollFrame, animate_bg, mix
+from .widgets import ScrollFrame, mix
 
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".markdown", ".log", ".json", ".jsonl", ".csv", ".tsv",
@@ -481,44 +481,29 @@ class SearchPanel:
                 targets.append((match_lbl, tint))
             for w, target in targets:
                 try:
-                    if self.app.state.get("ui_motion", True):
-                        animate_bg(w, w.cget("bg"), target, ms=120, steps=6)
-                    else:
-                        w.configure(bg=target)
+                    w.configure(bg=target)
                 except tk.TclError:
                     pass
 
-        def enter(e):
-            if getattr(e, "detail", 0) == 1:
-                return
+        def enter(_e):
             paint(hover, mix(c["accent"], hover, 0.35))
 
         def leave(e):
-            if getattr(e, "detail", 0) == 1:
-                return
+            try:
+                x0 = row.winfo_rootx()
+                y0 = row.winfo_rooty()
+                x1 = x0 + row.winfo_width()
+                y1 = y0 + row.winfo_height()
+                if x0 <= e.x_root < x1 and y0 <= e.y_root < y1:
+                    return
+            except tk.TclError:
+                pass
             paint(base, match_tint)
 
         for w in widgets:
             w.bind("<Enter>", enter)
             w.bind("<Leave>", leave)
             w.bind("<Button-1>", lambda e, r=item: self._jump(r))
-
-        if self.app.state.get("ui_motion", True):
-            def fade():
-                for w in widgets:
-                    if w is match_lbl:
-                        continue
-                    try:
-                        animate_bg(w, mix(base, c["fg"], 0.15), base, ms=200, steps=7)
-                    except tk.TclError:
-                        pass
-                if match_lbl is not None:
-                    try:
-                        animate_bg(match_lbl, mix(match_tint, c["fg"], 0.2), match_tint, ms=200, steps=7)
-                    except tk.TclError:
-                        pass
-
-            row.after(min(index * 20, 300), fade)
 
     def _jump(self, result):
         app = self.app

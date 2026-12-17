@@ -166,31 +166,38 @@ class BookmarkSidebar:
     def _bind_hover(self, widgets, base, buttons=()):
         c = self.app.colors
         hover = c.get("sidebar_hover", c.get("hover_bg", "#2A2D2E"))
+        bounds_widget = widgets[0]
 
         def apply(color):
             for w in widgets:
                 try:
-                    if self.app.state.get("ui_motion", True):
-                        animate_bg(w, w.cget("bg"), color, ms=120, steps=6)
-                    else:
-                        w.configure(bg=color)
+                    w.configure(bg=color)
                 except tk.TclError:
                     pass
             for b in buttons:
                 b.set_colors(self.app.colors, parent_bg=color)
 
-        def enter(e):
-            if getattr(e, "detail", 0) == 1:
-                return
+        def enter(_e):
             apply(hover)
 
         def leave(e):
-            if getattr(e, "detail", 0) == 1:
-                return
+            # Only unpaint when the pointer truly leaves the row bounds;
+            # moving between the row's own widgets must not flicker, and
+            # moving straight from one row to the next must unpaint the old.
+            try:
+                x0 = bounds_widget.winfo_rootx()
+                y0 = bounds_widget.winfo_rooty()
+                x1 = x0 + bounds_widget.winfo_width()
+                y1 = y0 + bounds_widget.winfo_height()
+                if x0 <= e.x_root < x1 and y0 <= e.y_root < y1:
+                    return
+            except tk.TclError:
+                pass
             apply(base() if callable(base) else base)
 
         for w in widgets:
             if w in buttons:
+                w.bind("<Leave>", leave, add="+")
                 continue
             w.bind("<Enter>", enter)
             w.bind("<Leave>", leave)
@@ -416,7 +423,8 @@ class BookmarkSidebar:
         for w in widgets:
             w.bind("<Button-1>", lambda e=None, b=bm: self.activate(b))
             w.bind("<Button-3>", lambda e=None, b=bm: self._bookmark_menu(b, e))
-        self._fade_in(widgets + action_btns, base, delay=index * 30)
+        # No fade-in on rows: re-rendering the list (pin/move/collapse)
+        # repainted every row through a tint, reading as "all blue".
 
     def update_active_highlight(self):
         active_bm = None

@@ -8,7 +8,7 @@ THEMES = {
         "panel_bg": "#F3F3F3",
         "sidebar_bg": "#F3F3F3",
         "sidebar_hover": "#E7E7E7",
-        "sidebar_active": "#D6E8FA",
+        "sidebar_active": "#DDDDDD",
         "activity_bg": "#EDEDED",
         "fg": "#1B1B1B",
         "muted": "#616161",
