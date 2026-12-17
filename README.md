@@ -40,6 +40,14 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 - Reel mode: flip through bookmarked files one card at a time with arrows or the mouse wheel
 - Bookmarked untitled scratch tabs survive being closed — the shelf keeps their content
 
+### Phase 1 additions
+
+- **Time Machine Undo** (`Ctrl+Alt+Z`) — every burst of typing is snapshotted (last hour, up to 200 points per tab). Scrub the slider, preview any point, and restore it; your cursor position comes back too.
+- **Typewriter Focus Mode** (`Ctrl+Shift+T`, or View menu) — the current line stays centered while you type and everything else dims.
+- **Live Tail** (View menu) — follow a saved log file as it grows: new lines append live and stick to the bottom; it pauses while you have unsaved edits.
+- **Finished live stats** — the status bar now shows lines and reading time (~200 wpm) alongside words/chars, plus selection-only stats whenever text is selected.
+- **Crash-proof sessions, finished** — session restore now also remembers your scroll position, and state is saved every 5 seconds.
+
 ### VS Code-inspired UI and motion
 
 - One combined tab/nav bar (tabs on the left, quick actions on the right), no separate toolbar
@@ -70,6 +78,8 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 | `F5` | Insert time and date |
 | `Ctrl+D` | Bookmark current file |
 | `Ctrl+B` | Toggle bookmark sidebar |
+| `Ctrl+Shift+T` | Toggle Typewriter Focus Mode |
+| `Ctrl+Alt+Z` | Time Machine Undo (snapshot history) |
 | `Ctrl+Shift+D` | Toggle dark mode |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+Mouse Wheel` | Zoom |

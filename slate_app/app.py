@@ -11,6 +11,7 @@ from .dialogs import FindReplaceDialog, FontDialog, SettingsDialog
 from .editor import EditorTab
 from .search import SearchPanel
 from .state import load_state, save_state
+from .timemachine import TimeMachineDialog
 from .theme import apply_theme
 from .widgets import RoundedButton, cancel_all_widget_animations
 
@@ -34,12 +35,17 @@ class SlateApp:
         self.tabs = []
         self.active_tab = None
         self.find_dialog = None
+        self.tm_dialog = None
         self.sidebar_visible = bool(self.state.get("show_sidebar", True))
 
         self.wrap_var = tk.BooleanVar(value=bool(self.state["word_wrap"]))
         self.status_var = tk.BooleanVar(value=bool(self.state["show_statusbar"]))
         self.sidebar_var = tk.BooleanVar(value=self.sidebar_visible)
         self.theme_var = tk.BooleanVar(value=self.state["theme"] == "dark")
+        self.typewriter_var = tk.BooleanVar(
+            value=bool(self.state.get("typewriter_mode", False))
+        )
+        self.live_tail_var = tk.BooleanVar(value=False)
 
         self._build_ui()
         self._restore_session()
@@ -160,6 +166,9 @@ class SlateApp:
         edit_m = menu()
         edit_m.add_command(label="Undo\tCtrl+Z", command=self.edit_undo)
         edit_m.add_command(label="Redo\tCtrl+Y", command=self.edit_redo)
+        edit_m.add_command(
+            label="Time Machine Undo...\tCtrl+Alt+Z", command=self.show_time_machine
+        )
         edit_m.add_separator()
         edit_m.add_command(label="Cut\tCtrl+X", command=lambda: self._event("<<Cut>>"))
         edit_m.add_command(label="Copy\tCtrl+C", command=lambda: self._event("<<Copy>>"))
@@ -199,6 +208,16 @@ class SlateApp:
             label="Bookmark Sidebar\tCtrl+B",
             variable=self.sidebar_var,
             command=self.toggle_sidebar,
+        )
+        view_m.add_checkbutton(
+            label="Typewriter Focus Mode\tCtrl+Shift+T",
+            variable=self.typewriter_var,
+            command=self.toggle_typewriter,
+        )
+        view_m.add_checkbutton(
+            label="Live Tail (follow this file)",
+            variable=self.live_tail_var,
+            command=self.toggle_live_tail,
         )
         view_m.add_separator()
         view_m.add_checkbutton(
@@ -326,6 +345,8 @@ class SlateApp:
         r.bind("<Control-minus>", lambda e: self.zoom(-1))
         r.bind("<Control-0>", lambda e: self.reset_zoom())
         r.bind("<Control-Shift-D>", lambda e: self.toggle_theme())
+        r.bind("<Control-Shift-T>", lambda e: self.toggle_typewriter())
+        r.bind("<Control-Alt-z>", lambda e: self.show_time_machine())
 
     # --------------------------------------------------------------- tabs
     def refresh_tabbar(self, animate_id=None):
@@ -386,6 +407,7 @@ class SlateApp:
         column=0,
         select=True,
         tab_id=None,
+        scroll_top=None,
     ):
         tab = EditorTab(
             self,
@@ -398,6 +420,7 @@ class SlateApp:
             dirty=dirty,
             line=line,
             column=column,
+            scroll_top=scroll_top,
         )
         self.tabs.append(tab)
         if select:
@@ -417,6 +440,8 @@ class SlateApp:
         tab.frame.pack(fill="both", expand=True)
         self.refresh_tabbar()
         tab.activate()
+        if getattr(self, "live_tail_var", None) is not None:
+            self.live_tail_var.set(bool(tab.live_tail))
         self.update_statusbar()
         tab.text.focus_set()
 
@@ -764,6 +789,57 @@ class SlateApp:
     def toggle_bookmark_mode(self):
         self.sidebar.set_mode("reel" if self.sidebar.mode == "list" else "list")
 
+    def toggle_typewriter(self):
+        enabled = not bool(self.state.get("typewriter_mode", False))
+        self.state["typewriter_mode"] = enabled
+        self.typewriter_var.set(enabled)
+        for tab in self.tabs:
+            tab.set_typewriter(enabled)
+        self.request_state_save()
+        self.update_statusbar()
+
+    def toggle_live_tail(self):
+        tab = self.active_tab
+        if tab is None:
+            self.live_tail_var.set(False)
+            return
+        if tab.live_tail:
+            tab.set_live_tail(False)
+            self.live_tail_var.set(False)
+            self.update_statusbar()
+            return
+        if not tab.path:
+            messagebox.showinfo(
+                "Slate", "Live Tail needs a saved file. Save this tab first.",
+                parent=self.root,
+            )
+            self.live_tail_var.set(False)
+            return
+        if tab.refresh_dirty():
+            messagebox.showinfo(
+                "Slate",
+                "Save your changes first, then turn on Live Tail.",
+                parent=self.root,
+            )
+            self.live_tail_var.set(False)
+            return
+        if tab.set_live_tail(True):
+            self.live_tail_var.set(True)
+        else:
+            self.live_tail_var.set(False)
+            messagebox.showerror(
+                "Slate", "Could not start Live Tail for this file.", parent=self.root
+            )
+        self.update_statusbar()
+
+    def show_time_machine(self):
+        tab = self.active_tab
+        if tab is None:
+            return
+        tab.capture_history()
+        if self.tm_dialog is None:
+            self.tm_dialog = TimeMachineDialog(self, tab)
+
     # -------------------------------------------------------------- state
     def on_tab_modified(self, tab):
         self.refresh_tabbar()
@@ -779,7 +855,9 @@ class SlateApp:
         if tab is None:
             self.status_left.configure(text="Ln 1, Col 1")
             self.status_mid.configure(text="UTF-8")
-            self.status_right.configure(text="Words 0 · Chars 0")
+            self.status_right.configure(
+                text="Words 0 · Chars 0 · Lines 0 · ~0 min read"
+            )
             return
         line, col = tab.cursor()
         content = tab.content()
@@ -787,10 +865,27 @@ class SlateApp:
         self.status_mid.configure(
             text=f"{tab.encoding.upper()} · {tab.line_ending.upper()}"
             + (" · Modified" if tab.dirty else "")
+            + (" · Tail" if tab.live_tail else "")
         )
-        self.status_right.configure(
-            text=f"Words {len(content.split())} · Chars {len(content)}"
+        words = len(content.split())
+        lines = 0 if not content else content.count("\n") + 1
+        minutes = max(1, round(words / 200)) if words else 0
+        text = (
+            f"Words {words} · Chars {len(content)} · "
+            f"Lines {lines} · ~{minutes} min read"
         )
+        sel_ranges = tab.text.tag_ranges("sel")
+        if sel_ranges:
+            try:
+                selected = tab.text.get(sel_ranges[0], sel_ranges[1])
+            except tk.TclError:
+                selected = ""
+            if selected:
+                text = (
+                    f"Sel {len(selected.split())} words · {len(selected)} chars | "
+                    + text
+                )
+        self.status_right.configure(text=text)
 
     def _after_content_change(self, tab):
         self.refresh_tabbar()
@@ -807,7 +902,7 @@ class SlateApp:
         self._state_pending = True
 
     def _schedule_save(self):
-        self._save_after = self.root.after(10000, self._periodic_save)
+        self._save_after = self.root.after(5000, self._periodic_save)
 
     def _periodic_save(self):
         self._capture_state()
@@ -847,6 +942,7 @@ class SlateApp:
                     dirty=bool(data.get("dirty")),
                     line=data.get("line", 1),
                     column=data.get("column", 0),
+                    scroll_top=data.get("scroll_top"),
                     select=False,
                 )
             active = int(self.state["session"].get("active", 0))

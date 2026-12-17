@@ -52,6 +52,7 @@ def default_state():
         "cursor_blinking": "smooth",
         "editor_smooth_scrolling": True,
         "list_smooth_scrolling": True,
+        "typewriter_mode": False,
         "ui_motion": True,
         "animation_speed": 1.0,
         "groups": [dict(g) for g in DEFAULT_GROUPS],

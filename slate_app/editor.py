@@ -1,12 +1,19 @@
 """A single editor tab in Slate, with VS Code-like motion and gutter."""
 
+import codecs
 import re
 import tkinter as tk
+from datetime import datetime, timedelta
 from tkinter import ttk
 from pathlib import Path
 
 from .caret import SmoothCaret
 from .state import new_id
+
+HISTORY_MAX = 200
+HISTORY_WINDOW = timedelta(hours=1)
+HISTORY_DEBOUNCE_MS = 1200
+TAIL_POLL_MS = 800
 
 
 class EditorTab:
@@ -22,6 +29,7 @@ class EditorTab:
         dirty=False,
         line=1,
         column=0,
+        scroll_top=None,
     ):
         self.app = app
         self.id = tab_id or new_id()
@@ -29,6 +37,20 @@ class EditorTab:
         self.label = label or (Path(path).name if path else "Untitled")
         self.encoding = encoding
         self.line_ending = line_ending
+        self.typewriter = bool(app.state.get("typewriter_mode", False))
+        self.live_tail = False
+        self._tail_after = None
+        self._tail_offset = 0
+        self._tail_decoder = None
+        self._restoring = False
+        self._history_after = None
+        _before = content.split("\n")[:max(0, line - 1)]
+        _start_offset = sum(len(part) + 1 for part in _before) + max(0, column)
+        self.history = [{
+            "time": datetime.now(),
+            "text": content,
+            "cursor": _start_offset,
+        }]
 
         if dirty:
             self._saved_snapshot = None
@@ -85,12 +107,17 @@ class EditorTab:
             self.hscroll.grid(row=1, column=1, sticky="ew")
 
         self.gutter_font = ("Consolas", max(8, int(app.state["font"]["size"]) - 1))
-        self.text.tag_configure("currentline", background=c["current_line"])
+        self.text.tag_configure(
+            "currentline", background=c["current_line"], foreground=c["text_fg"]
+        )
         self.text.tag_configure(
             "find_match", background=c["match_bg"], foreground=c["text_fg"]
         )
+        self.text.tag_configure("dimmed", foreground=c["muted"])
 
         self.text.insert("1.0", content)
+        if self.typewriter:
+            self.text.tag_add("dimmed", "1.0", "end")
         self.text.edit_modified(False)
 
         self.caret = SmoothCaret(
@@ -102,8 +129,10 @@ class EditorTab:
         self._bind_events()
 
         self._cursor_after = None
-        if line > 1 or column > 0:
-            self._cursor_after = self.frame.after_idle(self.set_cursor, line, column)
+        if line > 1 or column > 0 or scroll_top is not None:
+            self._cursor_after = self.frame.after_idle(
+                self._restore_view, line, column, scroll_top
+            )
         self.frame.after_idle(self.redraw_gutter)
 
     # --------------------------------------------------------------- events
@@ -222,6 +251,184 @@ class EditorTab:
     def clear_find_tags(self):
         self.text.tag_remove("find_match", "1.0", "end")
 
+    # --------------------------------------------------------------- history
+    def _cursor_offset(self):
+        try:
+            return int(self.text.count("1.0", "insert", "chars")[0])
+        except (tk.TclError, ValueError, IndexError):
+            return 0
+
+    def _schedule_history_capture(self):
+        if self._history_after is not None:
+            try:
+                self.frame.after_cancel(self._history_after)
+            except tk.TclError:
+                pass
+        self._history_after = self.frame.after(
+            HISTORY_DEBOUNCE_MS, self._capture_history_soon
+        )
+
+    def _capture_history_soon(self):
+        self._history_after = None
+        self.capture_history()
+
+    def capture_history(self):
+        if self._restoring or not self.frame.winfo_exists():
+            return
+        text = self.content()
+        if self.history and self.history[-1]["text"] == text:
+            self.history[-1]["cursor"] = self._cursor_offset()
+            return
+        self.history.append({
+            "time": datetime.now(),
+            "text": text,
+            "cursor": self._cursor_offset(),
+        })
+        self.prune_history()
+
+    def prune_history(self):
+        cutoff = datetime.now() - HISTORY_WINDOW
+        kept = [s for s in self.history if s["time"] >= cutoff]
+        if not kept and self.history:
+            kept = [self.history[-1]]
+        if len(kept) > HISTORY_MAX:
+            kept = kept[-HISTORY_MAX:]
+        self.history = kept
+        return list(self.history)
+
+    def history_snapshots(self):
+        return self.prune_history()
+
+    def restore_snapshot(self, text, cursor_offset=0):
+        self._restoring = True
+        try:
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", text)
+            self.text.edit_modified(False)
+            try:
+                self.text.mark_set(
+                    "insert", self.text.index(f"1.0+{max(0, int(cursor_offset))}c")
+                )
+            except (tk.TclError, ValueError):
+                pass
+        finally:
+            self._restoring = False
+        self.refresh_dirty()
+        self.redraw_gutter()
+        self.caret.target_changed()
+        self.app.on_tab_modified(self)
+        self.capture_history()
+
+    # --------------------------------------------------------------- typewriter
+    def set_typewriter(self, enabled):
+        self.typewriter = bool(enabled)
+        if self.typewriter:
+            self.text.tag_add("dimmed", "1.0", "end")
+        else:
+            self.text.tag_remove("dimmed", "1.0", "end")
+        self._on_cursor_change()
+
+    def center_current_line(self):
+        if not self.typewriter:
+            return
+        try:
+            info = self.text.dlineinfo(f"{self.cursor()[0]}.0")
+            view_h = self.text.winfo_height()
+            if not info or view_h <= 1:
+                return
+            first, last = self.text.yview()
+            span = last - first
+            if span <= 0:
+                return
+            y, h = info[1], info[3]
+            target = first + ((y + h / 2) - view_h / 2) * (span / view_h)
+            self.text.yview_moveto(max(0.0, min(1.0, target)))
+        except tk.TclError:
+            return
+
+    # --------------------------------------------------------------- live tail
+    def set_live_tail(self, enabled):
+        if self._tail_after is not None:
+            try:
+                self.frame.after_cancel(self._tail_after)
+            except tk.TclError:
+                pass
+            self._tail_after = None
+        self.live_tail = False
+        if not enabled:
+            self._tail_decoder = None
+            return True
+        if not self.path:
+            return False
+        try:
+            self._tail_offset = Path(self.path).stat().st_size
+            self._tail_decoder = codecs.getincrementaldecoder(
+                self.encoding or "utf-8"
+            )(errors="replace")
+        except (OSError, LookupError):
+            return False
+        self.live_tail = True
+        self._tail_after = self.frame.after(TAIL_POLL_MS, self._tail_tick)
+        return True
+
+    def _tail_schedule(self):
+        if self.live_tail:
+            self._tail_after = self.frame.after(TAIL_POLL_MS, self._tail_tick)
+
+    def _tail_tick(self):
+        self._tail_after = None
+        if not self.live_tail or not self.frame.winfo_exists():
+            return
+        try:
+            if self.refresh_dirty():
+                return
+            size = Path(self.path).stat().st_size
+            if size < self._tail_offset:
+                self._tail_reload(size)
+            elif size > self._tail_offset:
+                with open(self.path, "rb") as fh:
+                    fh.seek(self._tail_offset)
+                    chunk = fh.read(size - self._tail_offset)
+                self._tail_offset = size
+                new_text = self._tail_decoder.decode(chunk)
+                new_text = new_text.replace("\r\n", "\n").replace("\r", "\n")
+                if new_text:
+                    was_bottom = self.text.yview()[1] >= 0.999
+                    self._restoring = True
+                    try:
+                        self.text.insert("end-1c", new_text)
+                        self.text.edit_modified(False)
+                    finally:
+                        self._restoring = False
+                    self.mark_clean()
+                    if was_bottom:
+                        self.text.see("end-1c")
+                    self.app.update_statusbar()
+        except (OSError, tk.TclError):
+            pass
+        finally:
+            self._tail_schedule()
+
+    def _tail_reload(self, size):
+        content, encoding, line_ending = self.app._read_file(self.path)
+        was_bottom = self.text.yview()[1] >= 0.999
+        self._restoring = True
+        try:
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", content)
+            self.text.edit_modified(False)
+        finally:
+            self._restoring = False
+        self.encoding = encoding
+        self.line_ending = line_ending
+        self._tail_offset = size
+        self._tail_decoder = codecs.getincrementaldecoder(
+            self.encoding or "utf-8"
+        )(errors="replace")
+        self.mark_clean()
+        if was_bottom:
+            self.text.see("end-1c")
+
     # --------------------------------------------------------------- cursor
     def cursor(self):
         line, col = self.text.index("insert").split(".")
@@ -235,6 +442,18 @@ class EditorTab:
             self.text.see("insert")
             self.text.focus_set()
         except tk.TclError:
+            return
+        self._on_cursor_change()
+
+    def _restore_view(self, line, column, scroll_top):
+        self._cursor_after = None
+        try:
+            self.text.mark_set("insert", f"{max(1, int(line))}.{max(0, int(column))}")
+            if scroll_top is not None:
+                self.text.yview_moveto(max(0.0, min(1.0, float(scroll_top))))
+            else:
+                self.text.see("insert")
+        except (tk.TclError, TypeError, ValueError):
             return
         self._on_cursor_change()
 
@@ -263,10 +482,13 @@ class EditorTab:
             selectbackground=colors["select_bg"],
             selectforeground=colors["select_fg"],
         )
-        self.text.tag_configure("currentline", background=colors["current_line"])
+        self.text.tag_configure(
+            "currentline", background=colors["current_line"], foreground=colors["text_fg"]
+        )
         self.text.tag_configure(
             "find_match", background=colors["match_bg"], foreground=colors["text_fg"]
         )
+        self.text.tag_configure("dimmed", foreground=colors["muted"])
         self.gutter.configure(bg=colors["gutter_bg"])
         self.caret.set_colors(colors)
         self.redraw_gutter()
@@ -353,16 +575,20 @@ class EditorTab:
             "dirty": self.dirty,
             "line": line,
             "column": col,
+            "scroll_top": round(float(self.text.yview()[0]), 4),
         }
 
     # --------------------------------------------------------------- teardown
     def destroy(self):
         self.caret.hide()
-        if self._scroll_after is not None:
-            try:
-                self.after_cancel(self._scroll_after)
-            except tk.TclError:
-                pass
+        for attr in ("_scroll_after", "_history_after", "_tail_after"):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self.frame.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         self.frame.destroy()
 
     # -------------------------------------------------------------- handlers
@@ -373,6 +599,9 @@ class EditorTab:
             self.refresh_dirty()
             self.caret.target_changed()
             self.redraw_gutter()
+            if not self._restoring:
+                self._schedule_history_capture()
+                self.app.request_state_save()
             if before != self.dirty:
                 self.app.on_tab_modified(self)
             else:
@@ -383,9 +612,13 @@ class EditorTab:
         line, _ = self.cursor()
         self.text.tag_remove("currentline", "1.0", "end")
         self.text.tag_add("currentline", f"{line}.0", f"{line + 1}.0")
-        self.text.tag_lower("currentline")
+        if self.typewriter:
+            self.text.tag_raise("currentline")
+        else:
+            self.text.tag_lower("currentline")
         self.text.tag_raise("sel")
         self.text.tag_raise("find_match")
         self.caret.target_changed()
+        self.center_current_line()
         self.app.update_statusbar()
         self.app.update_bookmark_cursor(self)
