@@ -117,11 +117,11 @@ class FileExplorer:
             # Spacer for files
             tk.Frame(frame, width=18, bg=c["sidebar_bg"]).pack(side="left")
 
-        # Icon
+        # Icon (short ASCII type tag; renders in any font)
         icon = get_file_icon(self._detect_language(path)) if not is_dir else ""
         tk.Label(
-            frame, text=icon, bg=c["sidebar_bg"], fg=c["fg"],
-            font=("Segoe UI", 10),
+            frame, text=icon, bg=c["sidebar_bg"], fg=c["accent"],
+            font=("Consolas", 8, "bold"),
         ).pack(side="left", padx=(2, 4))
 
         # Name label

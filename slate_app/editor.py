@@ -22,6 +22,27 @@ TYPING_WINDOW_SECONDS = 3.0
 TYPING_REFRESH_MS = 200
 
 
+def fix_surrogate_pairs(text):
+    """Combine UTF-16 surrogate pairs (emoji typed via Win+. picker on Tk 8.6
+    arrives as two halves) into single code points; lone surrogates become U+FFFD."""
+    if not text or not any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        return text
+    out = []
+    i = 0
+    while i < len(text):
+        o = ord(text[i])
+        if 0xD800 <= o <= 0xDBFF and i + 1 < len(text) and 0xDC00 <= ord(text[i + 1]) <= 0xDFFF:
+            out.append(chr(0x10000 + ((o - 0xD800) << 10) + (ord(text[i + 1]) - 0xDC00)))
+            i += 2
+        elif 0xD800 <= o <= 0xDFFF:
+            out.append("\ufffd")
+            i += 1
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
 class EditorTab:
     def __init__(
         self,
@@ -152,6 +173,8 @@ class EditorTab:
         self.caret.set_native(not self.caret.enabled())
 
         self._scroll_after = None
+        self._pending_high_surrogate = ""
+        self._alt_click_pending = False
         self._bind_events()
 
         # Multi-cursor support
@@ -280,12 +303,16 @@ class EditorTab:
             return "break"
         text = self.text
         index = text.index(f"@{event.x},{event.y}")
+        # The ButtonRelease that ends this Alt+Click must not clear the
+        # multi-cursor set (modifier-state bits are unreliable on Windows).
+        self._alt_click_pending = True
         self._add_cursor(index)
         return "break"
 
     def _add_cursor(self, index):
         """Add a cursor at the given index."""
         text = self.text
+        index = text.index(index)  # canonical form, for reliable dedupe
         if not self._multi_cursor_active:
             # First extra cursor - save main cursor position
             main = text.index("insert")
@@ -446,15 +473,46 @@ class EditorTab:
         if event is None:
             return None
 
-        # Handle multi-cursor typing
-        if self._multi_cursor_active and event.char and len(event.char) == 1 and event.char.isprintable():
-            return self._multi_cursor_insert(event.char)
+        raw = event.char or ""
 
-        # Handle multi-cursor backspace/delete
-        if self._multi_cursor_active and event.keysym in ("BackSpace", "Delete"):
-            return self._multi_cursor_delete(event.keysym == "BackSpace")
+        # --- Emoji via Windows picker / IME: Tk 8.6 delivers astral chars as
+        # UTF-16 surrogate halves in separate events. Buffer a high half,
+        # combine it with the following low half, and insert manually so the
+        # lone halves never reach the Text class binding.
+        if self._pending_high_surrogate:
+            high = self._pending_high_surrogate
+            self._pending_high_surrogate = ""
+            if len(raw) == 1 and 0xDC00 <= ord(raw) <= 0xDFFF:
+                combined = chr(0x10000 + ((ord(high) - 0xD800) << 10) + (ord(raw) - 0xDC00))
+                return self._insert_typed_text(combined)
+            # Not a low half: drop the lone surrogate, process this key below.
+        if len(raw) == 1 and 0xD800 <= ord(raw) <= 0xDBFF:
+            self._pending_high_surrogate = raw
+            return "break"
 
-        char = event.char or ""
+        char = fix_surrogate_pairs(raw)
+        if char != raw and char:
+            # Pair arrived inside a single event: insert the combined char.
+            return self._insert_typed_text(char)
+
+        # --- Multi-cursor keys: every cursor must get the edit, and the
+        # cursor list must be moved along with it (otherwise stale positions
+        # make the next keystroke land in the wrong place / duplicated).
+        if self._multi_cursor_active:
+            if event.keysym in ("Return", "KP_Enter"):
+                return self._multi_cursor_insert("\n")
+            if event.keysym == "Tab":
+                return self._multi_cursor_insert("\t")
+            if event.keysym in ("BackSpace", "Delete"):
+                return self._multi_cursor_delete(event.keysym == "BackSpace")
+            if event.keysym in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next"):
+                # Movement collapses to the main cursor (VS Code behaviour
+                # for plain arrows); keeping stale cursors would corrupt edits.
+                self._clear_multi_cursor()
+                return None
+            if char and char.isprintable():
+                return self._multi_cursor_insert(char)
+
         if len(char) == 1 and char.isprintable():
             delta = 1
         elif event.keysym in ("BackSpace", "Delete"):
@@ -475,13 +533,48 @@ class EditorTab:
             self.app.update_statusbar()
         # Bracket auto-close runs after typing-speed recording, in the same
         # handler (a separate "<Key>" bind would replace this binding).
-        if event.char and event.char in self.BRACKET_PAIRS:
+        if char and char in self.BRACKET_PAIRS:
             return self._on_key_for_brackets(event)
         return None
 
+    def _insert_typed_text(self, char):
+        """Manually insert typed text (emoji path): replaces any selection,
+        honours multi-cursor, and prevents the default class insertion."""
+        self._record_typing(char)
+        if self._multi_cursor_active:
+            return self._multi_cursor_insert(char)
+        text = self.text
+        if text.tag_ranges("sel"):
+            start, end = text.index("sel.first"), text.index("sel.last")
+            text.delete(start, end)
+            text.mark_set("insert", start)
+        pos = text.index("insert")
+        # Right-gravity mark lands after the inserted text regardless of
+        # Tcl char counting for astral characters.
+        text.mark_set("_typed_tmp", pos)
+        text.mark_gravity("_typed_tmp", "right")
+        text.insert(pos, char)
+        text.mark_set("insert", text.index("_typed_tmp"))
+        text.mark_unset("_typed_tmp")
+        return "break"
+
+    def _record_typing(self, char):
+        now = time.monotonic()
+        self._typing_events.append((now, len(char)))
+        if self._last_type_time is not None:
+            gap = min(max(now - self._last_type_time, 0.0), TYPING_WINDOW_SECONDS)
+            self._session_active += gap
+        self._last_type_time = now
+        self._session_keys += 1
+        self._session_net = max(0, self._session_net + len(char))
+        self._prune_typing(now)
+        self._schedule_wpm_refresh()
+        if self.app.active_tab is self:
+            self.app.update_statusbar()
+
     # --------------------------------------------------------------- content
     def content(self):
-        return self.text.get("1.0", "end-1c")
+        return fix_surrogate_pairs(self.text.get("1.0", "end-1c"))
 
     def refresh_dirty(self):
         if self._saved_snapshot is None:
@@ -504,52 +597,113 @@ class EditorTab:
         self.text.tag_remove("find_match", "1.0", "end")
 
     # --------------------------------------------------------------- typing speed
-    def _multi_cursor_insert(self, char):
-        """Insert char at all cursor positions."""
+    def _edit_points(self):
+        """(start, end) ranges to edit at: selection ranges if any (Ctrl+D
+        occurrences), otherwise one empty range per cursor."""
         text = self.text
-        # Get cursor positions as indices we can compare
-        cursor_positions = [(text.index(idx), idx) for idx in self.cursors]
-        # Sort by position (descending) so inserting at later positions first
-        cursor_positions.sort(key=lambda x: x[0], reverse=True)
+        sel = text.tag_ranges("sel")
+        if sel:
+            return [
+                (text.index(sel[i]), text.index(sel[i + 1]))
+                for i in range(0, len(sel), 2)
+            ]
+        return [(text.index(p), text.index(p)) for p in self.cursors]
+
+    def _multi_cursor_insert(self, char):
+        """Insert char at every cursor, replacing selection ranges if present.
+        Cursors are advanced past the inserted text (right-gravity mark, so
+        astral characters are handled correctly)."""
+        text = self.text
+        bracket_pair = (
+            len(char) == 1
+            and char in self.BRACKET_PAIRS
+            and not text.tag_ranges("sel")
+        )
+        points = sorted(
+            {p for p in self._edit_points()}, key=lambda p: text.index(p[0])
+        )
+        text.tag_remove("sel", "1.0", "end")
+        # Track each point with a right-gravity mark for the whole edit: a
+        # recorded "line.col" string goes stale when an earlier point inserts
+        # or deletes a newline and shifts all later line numbers.
+        marks = []
+        for i, (start, _end) in enumerate(points):
+            mark = f"_mc_tmp_{i}"
+            text.mark_set(mark, start)
+            text.mark_gravity(mark, "right")
+            marks.append(mark)
+        # Reverse order: edits at later positions don't shift earlier ones
+        # (their stored range strings stay valid throughout).
+        for i in range(len(points) - 1, -1, -1):
+            start, end = points[i]
+            cur = text.index(marks[i])
+            if end != start:
+                text.delete(cur, end)
+            if bracket_pair:
+                text.insert(text.index(marks[i]), char + self.BRACKET_PAIRS[char])
+            else:
+                text.insert(text.index(marks[i]), char)
 
         new_cursors = []
-        for pos, idx in cursor_positions:
-            text.insert(pos, char)
-            # Move cursor after inserted char
-            new_idx = text.index(f"{pos}+1c")
-            new_cursors.append(new_idx)
+        for i, mark in enumerate(marks):
+            idx = text.index(f"{mark}-1c") if bracket_pair else text.index(mark)
+            text.mark_unset(mark)
+            new_cursors.append(idx)
 
-        self.cursors = sorted(new_cursors, key=lambda x: text.index(x))
+        self.cursors = sorted(new_cursors, key=lambda p: text.index(p))
+        self._multi_cursor_active = True
         self._update_multi_cursor_display()
-        # Update main insert mark to last cursor
         if self.cursors:
             text.mark_set("insert", self.cursors[-1])
             text.see(self.cursors[-1])
         return "break"
 
     def _multi_cursor_delete(self, is_backspace):
-        """Delete at all cursor positions (backspace or delete)."""
+        """Delete at all cursor positions (backspace or delete); with a
+        selection, deletes the selected ranges (VS Code behaviour)."""
         text = self.text
-        cursor_positions = [(text.index(idx), idx) for idx in self.cursors]
-        cursor_positions.sort(key=lambda x: x[0], reverse=True)
+        has_sel = bool(text.tag_ranges("sel"))
+        points = sorted(
+            {p for p in self._edit_points()}, key=lambda p: text.index(p[0])
+        )
+        text.tag_remove("sel", "1.0", "end")
+        # Mark each point's intended final position up front and let the
+        # marks ride through the edits (line numbers shift as we delete).
+        ranges = []  # (del_start, del_end) per point, computed pre-edit
+        marks = []
+        for i, (start, end) in enumerate(points):
+            if has_sel:
+                del_start, del_end = start, end
+                final = start
+            else:
+                line, col = (int(v) for v in start.split("."))
+                if is_backspace and col == 0 and line > 1:
+                    del_start, del_end = text.index(f"{line - 1}.end"), start
+                    final = del_start
+                elif is_backspace and col > 0:
+                    del_start, del_end = text.index(f"{start}-1c"), start
+                    final = del_start
+                elif is_backspace:
+                    del_start = del_end = start
+                    final = start
+                else:
+                    del_start, del_end = start, text.index(f"{start}+1c")
+                    final = start
+            mark = f"_mc_del_{i}"
+            text.mark_set(mark, final)
+            marks.append(mark)
+            ranges.append((del_start, del_end))
+
+        for del_start, del_end in reversed(ranges):
+            if del_end != del_start:
+                text.delete(del_start, del_end)
 
         new_cursors = []
-        for pos, idx in cursor_positions:
-            line, col = pos.split(".")
-            line, col = int(line), int(col)
-            if is_backspace:
-                if col == 0 and line > 1:
-                    text.delete(f"{line-1}.end", pos)
-                    new_idx = f"{line-1}.end"
-                else:
-                    text.delete(f"{pos}-1c", pos)
-                    new_idx = text.index(f"{pos}-1c")
-            else:
-                text.delete(pos, f"{pos}+1c")
-                new_idx = pos
-            new_cursors.append(new_idx)
+        for mark in marks:
+            new_cursors.append(text.index(mark))
+            text.mark_unset(mark)
 
-        self.cursors = sorted(new_cursors, key=lambda x: text.index(x))
+        self.cursors = sorted(new_cursors, key=lambda p: text.index(p))
         self._update_multi_cursor_display()
         if self.cursors:
             text.mark_set("insert", self.cursors[-1])
@@ -1091,11 +1245,14 @@ class EditorTab:
                 self.app.update_bookmark_cursor(self)
 
     def _on_cursor_change(self, event=None):
-        # Clear multi-cursor on normal click (without Alt)
+        # Clear multi-cursor on a normal (non-Alt) click. The release that
+        # ends an Alt+Click is flagged in _add_cursor_at_click so it does
+        # not clear the cursors it just added.
         if event and event.type == tk.EventType.ButtonRelease:
-            if not (event.state & 0x8):  # Alt key not pressed
-                if self._multi_cursor_active:
-                    self._clear_multi_cursor()
+            if getattr(self, "_alt_click_pending", False):
+                self._alt_click_pending = False
+            elif self._multi_cursor_active:
+                self._clear_multi_cursor()
         line, _ = self.cursor()
         self.text.tag_remove("currentline", "1.0", "end")
         self.text.tag_add("currentline", f"{line}.0", f"{line + 1}.0")

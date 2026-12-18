@@ -148,16 +148,18 @@ EXTENSION_MAP = {
     ".env": "markdown",
 }
 
+# Short ASCII tags (render in every font; emoji/Nerd-Font glyphs show as
+# squares in Tk). Shown left of the filename in tabs (when wide) and Explorer.
 FILE_ICONS = {
-    "python": "",
-    "javascript": "",
-    "typescript": "",
-    "html": "",
-    "css": "",
-    "json": "",
-    "markdown": "",
-    "sql": "",
-    "shell": "",
+    "python": "PY",
+    "javascript": "JS",
+    "typescript": "TS",
+    "html": "<>",
+    "css": "#",
+    "json": "{}",
+    "markdown": "MD",
+    "sql": "DB",
+    "shell": ">_",
     "text": "",
 }
 

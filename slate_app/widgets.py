@@ -300,6 +300,16 @@ class RoundedButton(tk.Canvas):
         self.text_value = text
         self.itemconfigure(self._text_item, text=text)
 
+    def resize(self, width):
+        """Resize the button (used by the dynamic-width tab strip)."""
+        width = int(max(10, width))
+        self.btn_width = width
+        self.configure(width=width)
+        for item in self._shape:
+            self.delete(item)
+        self._shape = self._draw_round_rect(self.current_color)
+        self.coords(self._text_item, width / 2, self.btn_height / 2)
+
     def animate_in(self, ms=260):
         start = mix(self.base_color, self.colors.get("accent", "#007ACC"), 0.45)
         self._fill(start)

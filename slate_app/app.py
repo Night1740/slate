@@ -5,10 +5,11 @@ import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
 
 from .bookmarks import BookmarkSidebar
 from .dialogs import FindReplaceDialog, FontDialog, SettingsDialog
-from .editor import EditorTab
+from .editor import EditorTab, fix_surrogate_pairs
 from .search import SearchPanel
 from .command_palette import CommandPalette
 from .file_explorer import FileExplorer
@@ -112,6 +113,10 @@ class SlateApp:
         self.tabbar = tk.Frame(left, bg=self.colors["panel_bg"], height=40)
         self.tabbar.pack(fill="x", side="top")
         self.tabbar.pack_propagate(False)
+        # Dynamic (Chrome-like) tab widths: rebuild when the strip resizes.
+        self._tabbar_last_w = 0
+        self._tabbar_refresh_after = None
+        self.tabbar.bind("<Configure>", self._on_tabbar_resize)
         self.tab_border = tk.Frame(left, bg=self.colors["border"], height=1)
         self.tab_border.pack(fill="x", side="top")
         # Windows 11 Notepad-style command bar under the tab strip:
@@ -455,46 +460,120 @@ class SlateApp:
         r.bind("<Control-Shift-E>", lambda e: (self.toggle_explorer(), "break")[1])
 
     # --------------------------------------------------------------- tabs
+    def _on_tabbar_resize(self, event=None):
+        if event is None or event.widget is not getattr(self, "tabbar", None):
+            return
+        width = event.width
+        if width < 80 or abs(width - self._tabbar_last_w) <= 2:
+            return
+        self._tabbar_last_w = width
+        if self._tabbar_refresh_after is not None:
+            try:
+                self.root.after_cancel(self._tabbar_refresh_after)
+            except tk.TclError:
+                pass
+        self._tabbar_refresh_after = self.root.after_idle(self._refresh_tabbar_idle)
+
+    def _refresh_tabbar_idle(self):
+        self._tabbar_refresh_after = None
+        if self.tabbar.winfo_exists():
+            self.refresh_tabbar()
+
     def refresh_tabbar(self, animate_id=None):
         for child in list(self.tabbar.winfo_children()):
             if child is not self.nav_actions:
                 child.destroy()
-        for tab in self.tabs:
-            frame = tk.Frame(self.tabbar, bg=self.colors["panel_bg"])
-            text = ("● " if tab.dirty else "") + tab.label
+
+        tabs = self.tabs
+        font = tkfont.Font(family="Segoe UI", size=10)
+        ellipsis_w = font.measure("…")
+
+        # Available width for tabs (reserve room for the "+" button).
+        total_w = self.tabbar.winfo_width()
+        if total_w < 80:
+            total_w = max(600, self.root.winfo_width() or 1000)
+        avail = max(120, total_w - 40)
+
+        # Natural width per tab: full decorated label, capped Chrome-style.
+        MAX_W = 220
+        decorated = []
+        for tab in tabs:
+            icon = getattr(tab, "file_icon", "") or ""
+            parts = ("● " if tab.dirty else "") + ((icon + " ") if icon else "") + tab.label
             if self.sidebar.is_bookmarked(tab):
-                text += " ★"
+                parts += " ★"
+            decorated.append((tab, icon, parts))
+        naturals = [min(MAX_W, font.measure(text) + 52) for _, _, text in decorated]
+
+        # Allocate: natural widths if they fit, otherwise shrink evenly
+        # (never below a floor that drops further only when tabs are tiny).
+        widths = []
+        if sum(naturals) <= avail:
+            widths = list(naturals)
+        else:
+            n = len(tabs)
+            floor_w = 54 if n == 0 or avail // max(n, 1) >= 54 else max(30, avail // max(n, 1))
+            remaining = avail
+            for i, nat in enumerate(naturals):
+                fair = remaining / max(1, n - i)
+                w = int(max(floor_w, min(nat, fair)))
+                widths.append(w)
+                remaining -= w
+
+        for (tab, icon, _full), alloc in zip(decorated, widths):
+            frame = tk.Frame(self.tabbar, bg=self.colors["panel_bg"])
+            show_close = alloc >= 72
+            prefix = "● " if tab.dirty else ""
+            if icon and alloc >= 104:
+                prefix += icon + " "
+            suffix = " ★" if (self.sidebar.is_bookmarked(tab) and alloc >= 64) else ""
+            # Text budget: side padding + room for the close button.
+            text_budget = alloc - (52 if show_close else 22)
+            fixed_w = font.measure(prefix + suffix)
+            label_budget = max(0, text_budget - fixed_w)
+            label = tab.label
+            if font.measure(label) > label_budget:
+                trunc = label
+                while trunc and font.measure(trunc) + ellipsis_w > label_budget:
+                    trunc = trunc[:-1]
+                label = (trunc + "…") if (trunc and label_budget >= ellipsis_w) else ""
+            text = prefix + label + suffix
+
             btn = self.make_button(
                 frame,
                 text,
                 command=lambda t=tab: self.select_tab(t),
                 kind="tab",
                 selected=tab is self.active_tab,
+                width=int(alloc),
                 height=32,
                 radius=9,
-                padx=30,
+                padx=12,
+                font_size=10,
                 parent_bg=self.colors["panel_bg"],
             )
             if tab.id == animate_id:
                 btn.animate_in()
             btn.pack(side="left", pady=4)
-            close_btn = self.make_button(
-                frame,
-                "×",
-                command=lambda t=tab: self.close_tab(t),
-                kind="icon",
-                width=22,
-                height=22,
-                radius=6,
-                font_size=11,
-                parent_bg=(
-                    self.colors["tab_active"]
-                    if tab is self.active_tab
-                    else self.colors["panel_bg"]
-                ),
-            )
-            close_btn.place(x=btn.btn_width - 26, y=9)
+            if show_close:
+                close_btn = self.make_button(
+                    frame,
+                    "×",
+                    command=lambda t=tab: self.close_tab(t),
+                    kind="icon",
+                    width=22,
+                    height=22,
+                    radius=6,
+                    font_size=11,
+                    parent_bg=(
+                        self.colors["tab_active"]
+                        if tab is self.active_tab
+                        else self.colors["panel_bg"]
+                    ),
+                )
+                close_btn.place(x=int(alloc) - 26, y=9)
             frame.pack(side="left")
+
         self.make_button(
             self.tabbar,
             "+",
@@ -700,6 +779,7 @@ class SlateApp:
         )
         if not path:
             return False
+        path = fix_surrogate_pairs(path)
         try:
             self._write_file(path, tab)
         except Exception as exc:
@@ -718,6 +798,9 @@ class SlateApp:
 
     @staticmethod
     def _write_file(path, tab):
+        # Normalise surrogate pairs in both the path (emoji filenames typed
+        # in the save dialog) and the text, so encoding can never fail on them.
+        path = fix_surrogate_pairs(path)
         text = tab.content().replace("\n", "\r\n" if tab.line_ending == "crlf" else "\n")
         Path(path).write_bytes(text.encode(tab.encoding))
 
