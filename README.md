@@ -1,68 +1,85 @@
-# Slate
+<div align="center">
 
-A Notepad-style text editor for Windows with one big addition: a **bookmark shelf** on the right for your important files.
+<img src="assets/banner.gif" alt="Slate — animated banner" width="100%">
 
-All your tabs stay open and behave like normal Notepad tabs. Star the ones that matter and they appear in the shelf, in **List** or **Reel** mode, organized into groups. Each bookmark remembers the exact cursor position inside the file.
+**A Notepad-style text editor with one big addition: a bookmark shelf for your important files.**
 
-## Download (Windows desktop app)
+All your tabs behave like normal Notepad tabs — star the ones that matter and they appear
+in the shelf, in **List** or **Reel** mode, organized into groups. Every bookmark
+remembers the exact cursor position inside the file.
 
-Grab `Slate.exe` from the [latest release (v0.3.0)](https://github.com/Night1740/slate/releases/tag/v0.3.0) — no Python needed, just double-click it. It opens maximized, full-screen. (The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
+[![Download](https://img.shields.io/badge/Download-Slate.exe_v0.3.0-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Night1740/slate/releases/tag/v0.3.0)
+[![Python](https://img.shields.io/badge/Python-3%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org)
+[![Tkinter](https://img.shields.io/badge/GUI-Tkinter-0e7490?style=for-the-badge&logoColor=white)](#-quick-start)
+[![Windows](https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![Local](https://img.shields.io/badge/100%25_Local-No_cloud-111827?style=for-the-badge&logoColor=white)](#)
 
-## Run from source
+</div>
 
-Double-click `run_slate.bat`, or:
+---
+
+## ✨ Features
+
+| 📑 Familiar Notepad | 🔖 The Bookmark Shelf | 🔎 Search in Files |
+| --- | --- | --- |
+| Multiple tabs with close buttons, unsaved-change dot, and `Ctrl+1`–`Ctrl+9` quick switching. Open / Save / Save As, UTF-8 / UTF-8-BOM / CP1252 detection, CRLF vs LF. Undo/redo, find & replace (match case, whole word, regex, wrap, live highlight, dry-run Replace All), font picker, zoom, word wrap, live status bar. | `Ctrl+D` bookmarks the current file. **List** and **Reel** views, groups (Work / Personal / Today by default) you can add, rename, recolor, delete, and move between. **Deep bookmarks** restore the exact line/column. Bookmarked untitled scratch tabs survive being closed. | `Ctrl+Shift+F` switches the sidebar to search. Scope: **Open files** (instant) or **Folder** (skips binaries, `.git`, `node_modules`; caps 2 MB/file, 500 results), with optional match-case. Click a result to open that file at that line. |
+
+| 🎨 Windows 11 Fluent UI | 💾 Session Restore | ⚙️ Motion & Settings |
+| --- | --- | --- |
+| Win11 Notepad-style layout — tab strip plus a slim command bar, no classic menu bar. Fluent light/dark themes recolor every surface, dialog, and scrollbar; slim overlay scrollbars, line-number gutter, active-line highlight. | Reopens all tabs, unsaved text, and cursor positions after a restart or crash — and remembers your sidebar view and search folder/scope too. | Smooth caret with configurable blinking (`smooth`, `blink`, `phase`, `expand`, `solid`), animated scrolling, soft fade-ins for tabs/bookmarks/reel cards. **View → Settings…** exposes a `UI Motion` master switch and speed slider. |
+
+---
+
+## 🔑 How it works
+
+```mermaid
+flowchart LR
+    A["Open files"] --> B["Edit in tabs<br/>Notepad-style"]
+    B -->|"Ctrl+D"| C["Bookmark shelf<br/>List or Reel, in groups"]
+    C --> D["Click a bookmark<br/>exact line & column restored"]
+    B -->|"Ctrl+Shift+F"| E["Search in Files<br/>open files or a folder"]
+    E --> F["Open result<br/>at that line"]
+```
+
+---
+
+## 🚀 Quick start
+
+### Download (Windows desktop app)
+
+Grab **`Slate.exe`** from the [latest release (v0.3.0)](https://github.com/Night1740/slate/releases/tag/v0.3.0) —
+no Python needed, just double-click it. It opens maximized, full-screen.
+(The [v0.1.0 release](https://github.com/Night1740/slate/releases/tag/v0.1.0) remains the preserved pre-Phase-1 baseline.)
+
+### Run from source
 
 ```powershell
-cd P:\OpenCode Projects\slate
+git clone https://github.com/Night1740/slate.git
+cd slate
+.\run_slate.bat
+```
+
+or directly:
+
+```powershell
 python slate.py
 ```
 
-Python 3 with Tkinter is required (already available on this machine).
+> Requires Python 3 with Tkinter (included with standard Windows Python installs).
 
-To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_exe.bat` (output: `dist\Slate.exe`).
+<details>
+<summary><b>Rebuild the desktop exe yourself</b> (PyInstaller)</summary>
 
-## What's included
+```powershell
+pip install pyinstaller
+.\build_exe.bat   # output: dist\Slate.exe
+```
 
-### Familiar Notepad features
-- Multiple tabs with close buttons, unsaved-change dot, and `Ctrl+1`–`Ctrl+9` quick switching
-- Open / Save / Save As, UTF-8 / UTF-8-BOM / CP1252 detection, CRLF vs LF line endings
-- Undo / redo, cut / copy / paste, select all, time & date
-- Find and Replace with match case, whole word, regex, wrap-around, live highlighting, dry-run before Replace All
-- Font picker, zoom, word wrap, status bar with line/column, word count, character count
-- VS Code-style light and dark themes
-- Session restore: reopen all tabs, unsaved text, and cursor positions after a restart or crash
+</details>
 
-### The Slate addition
-- `Ctrl+D` bookmarks the current file (or removes the bookmark if it's already pinned)
-- Right sidebar with **List** and **Reel** views (`List/Reel` button)
-- Groups: Work, Personal, Today by default — add, rename, recolor, delete, and move bookmarks between them
-- Deep bookmarks: clicking a bookmark jumps to the file and restores the exact line/column where you left off
-- Reel mode: flip through bookmarked files one card at a time with arrows or the mouse wheel
-- Bookmarked untitled scratch tabs survive being closed — the shelf keeps their content
+---
 
-### Phase 1 additions (UI polish & search)
-
-- **Search in Files** (`Ctrl+Shift+F`) — right sidebar switches between Bookmarks and Search. Scope: **Open files** (instant) or **Folder** (walks a directory, skips binaries, `.git`, `node_modules`, etc., caps at 2 MB/file, 500 results). Plain substring with optional match-case. Click a result to open the file at that line.
-- **Ctrl+Backspace** — delete the word (or whitespace run) before the caret; at line start joins the line with the previous one.
-- **One combined tab/nav bar** — tabs on the left, quick actions on the right; no separate toolbar.
-- Session restore now remembers the sidebar view (Bookmarks/Search) and search folder/scope.
-
-### Windows 11 Fluent-inspired UI and motion
-
-- Windows 11 Notepad-style layout: tab strip on top, then a slim command bar (File/Edit/Format/View/Bookmarks/Help dropdowns on the left, quick actions on the right) — no classic OS menu bar
-- Fluent light/dark palettes with consistent theme switching (every surface, dialog, and scrollbar recolors), rounded buttons with subtle borders, line-number gutter blending into the page, active-line highlight, and a neutral status bar
-- Slim overlay-style scrollbars: transparent track, pill thumb that widens on hover — in the editor and in sidebar lists
-- Smooth caret with animated movement and configurable blinking style
-- Animated editor scrolling and animated bookmark-list scrolling
-- Soft fade-in motion for new tabs, bookmark rows, and reel cards
-- **View → Settings…** (or the ⚙ button in the command bar) exposes:
-  - `Editor: Cursor Smooth Caret Animation`
-  - `Editor: Cursor Blinking` — `smooth`, `blink`, `phase`, `expand`, `solid`
-  - `Editor: Smooth Scrolling`
-  - `Workbench › List: Smooth Scrolling`
-  - `UI Motion` master switch and animation-speed slider
-
-## Shortcuts
+## ⌨️ Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
@@ -84,7 +101,20 @@ To rebuild the desktop exe yourself: `pip install pyinstaller`, then run `build_
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+Mouse Wheel` | Zoom |
 
-## Where things are stored
+---
+
+## 🗂️ Project layout
+
+```
+slate/
+├── slate.py                Launcher
+├── slate_app/              App package (app, editor, bookmarks, search,
+│                           state, theme, caret, widgets, ...)
+├── run_slate.bat           Run from source
+├── build_exe.bat           Build dist\Slate.exe
+├── Slate.spec              PyInstaller spec
+└── README.md
+```
 
 Settings, bookmarks, and session data live in:
 
@@ -94,8 +124,19 @@ Settings, bookmarks, and session data live in:
 
 Delete that file to reset Slate to a blank state.
 
-## Notes / limitations
+---
 
-- This is a separate app; the built-in signed Windows Notepad cannot be modified.
+## 📝 Notes & limitations
+
+- Slate is a separate app — the built-in signed Windows Notepad cannot be modified.
 - Spell-check is not included yet (Tkinter has no built-in spell checker).
-- "All features of Windows Notepad" is interpreted as the practical everyday set above; things like Notepad's cloud integration are not replicated.
+- “All features of Windows Notepad” means the practical everyday set above; things
+  like Notepad's cloud integration are not replicated.
+
+---
+
+<div align="center">
+
+**Slate** · Notepad tabs · A bookmark shelf that remembers your cursor · 100% local
+
+</div>
